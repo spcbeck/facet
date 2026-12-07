@@ -128,6 +128,78 @@ describe "facet godot-imports and facet montage" do
     end
   end
 
+  it "emits a newline before appending missing [params] keys when .import lacks a trailing newline" do
+    targets = {
+      "compress/mode"      => "2",
+      "mipmaps/generate"   => "true",
+      "process/size_limit" => "0",
+    }
+
+    # 1. File without trailing newline and missing key
+    no_nl = "[remap]\n\nimporter=\"texture\"\n\n[params]\n\ncompress/mode=2\nmipmaps/generate=true"
+    updated, changed = Facet::GodotImports.update_params_section(no_nl, targets)
+    changed.should be_true
+    updated.should eq("[remap]\n\nimporter=\"texture\"\n\n[params]\n\ncompress/mode=2\nmipmaps/generate=true\nprocess/size_limit=0\n")
+    updated.should_not contain("mipmaps/generate=trueprocess/size_limit=0")
+
+    # 2. File without trailing newline where last existing key is modified AND missing key is appended
+    mod_no_nl = "[params]\n\ncompress/mode=2\nmipmaps/generate=false"
+    updated_mod, changed_mod = Facet::GodotImports.update_params_section(mod_no_nl, targets)
+    changed_mod.should be_true
+    updated_mod.should eq("[params]\n\ncompress/mode=2\nmipmaps/generate=true\nprocess/size_limit=0\n")
+
+    # 3. File ending with [params] (no trailing newline) and missing keys
+    only_header = "[remap]\nimporter=\"texture\"\n\n[params]"
+    updated_hdr, changed_hdr = Facet::GodotImports.update_params_section(only_header, {"compress/mode" => "2"})
+    changed_hdr.should be_true
+    updated_hdr.should eq("[remap]\nimporter=\"texture\"\n\n[params]\ncompress/mode=2\n")
+
+    # 4. File without trailing newline where all target keys already match -> unchanged
+    already_ok = "[params]\n\ncompress/mode=2\nmipmaps/generate=true\nprocess/size_limit=0"
+    updated_ok, changed_ok = Facet::GodotImports.update_params_section(already_ok, targets)
+    changed_ok.should be_false
+    updated_ok.should eq(already_ok)
+
+    # 5. File WITH trailing newline and missing key -> appends directly without blank line
+    with_nl = "[params]\n\ncompress/mode=2\nmipmaps/generate=true\n"
+    updated_nl, changed_nl = Facet::GodotImports.update_params_section(with_nl, targets)
+    changed_nl.should be_true
+    updated_nl.should eq("[params]\n\ncompress/mode=2\nmipmaps/generate=true\nprocess/size_limit=0\n")
+  end
+
+  it "accepts an in-memory GodotImportConfigFile in GodotImportOptions" do
+    FacetFixtures.with_temp_dir do |proj|
+      File.write(File.join(proj, "project.godot"), "config_version=5\n")
+      ui_dir = File.join(proj, "assets", "ui")
+      Dir.mkdir_p(ui_dir)
+
+      icon_png = File.join(ui_dir, "badge.png")
+      File.write(icon_png, FacetFixtures.make_png(256, 256))
+      File.write(icon_png + ".import", sample_import_text(mode: 2, mips: true, limit: 128))
+
+      cfg = Facet::GodotImports::GodotImportConfigFile.new(
+        rules: [
+          Facet::GodotImports::GodotImportRule.new(match: "**/assets/ui/**", kind: "2d_ui"),
+        ]
+      )
+      opts = Facet::GodotImports::GodotImportOptions.new(
+        config_path: File.join(proj, "nonexistent.json"),
+        project_root: proj,
+        config: cfg
+      )
+      rep = Facet.godot_imports([File.join(proj, "assets")], opts)
+      rep.total_files.should eq(1)
+      rep.modified_files.should eq(1)
+      rep.compliant_files.should eq(0)
+      rep.unknown_files.should eq(0)
+
+      txt = File.read(icon_png + ".import")
+      txt.should contain("compress/mode=0")
+      txt.should contain("mipmaps/generate=false")
+      txt.should contain("process/size_limit=0")
+    end
+  end
+
   it "stitches multiple images into a titled and labeled montage grid" do
     FacetFixtures.with_temp_dir do |dir|
       buf_a = Bytes.new(64 * 48 * 4, 200_u8)

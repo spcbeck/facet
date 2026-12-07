@@ -1,10 +1,7 @@
+require "./lib_cpp_native"
+
 module Facet
-  {% if flag?(:darwin) %}
-    @[Link(ldflags: "#{__DIR__}/../../ext/meshoptimizer/libmeshoptimizer.a -lc++")]
-  {% else %}
-    @[Link(ldflags: "#{__DIR__}/../../ext/meshoptimizer/libmeshoptimizer.a -lstdc++")]
-  {% end %}
-  lib LibMeshopt
+  lib LibCppNative
     SIMPLIFY_LOCK_BORDER = 1_u32
 
     fun meshopt_simplify(
@@ -160,4 +157,6 @@ module Facet
 
     fun meshopt_quantizeHalf(v : LibC::Float) : UInt16
   end
+
+  alias LibMeshopt = LibCppNative
 end

@@ -1,10 +1,7 @@
+require "./lib_cpp_native"
+
 module Facet
-  {% if flag?(:darwin) %}
-    @[Link(ldflags: "#{__DIR__}/../../ext/basisu/libfacet_basisu.a -lc++")]
-  {% else %}
-    @[Link(ldflags: "#{__DIR__}/../../ext/basisu/libfacet_basisu.a -lstdc++ -lpthread")]
-  {% end %}
-  lib LibBasisu
+  lib LibCppNative
     fun facet_basisu_available : Int32
     fun facet_basisu_encode_ktx2(
       rgba : UInt8*,
@@ -19,6 +16,8 @@ module Facet
     ) : UInt8*
     fun facet_basisu_free(ptr : Void*) : Void
   end
+
+  alias LibBasisu = LibCppNative
 
   module BasisU
     VALID_MODES = {"auto", "uastc", "etc1s"}

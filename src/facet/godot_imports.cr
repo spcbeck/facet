@@ -52,6 +52,7 @@ module Facet
       getter? prune_orphans : Bool
       getter project_root : String?
       getter jobs : Int32
+      getter config : GodotImportConfigFile?
 
       def initialize(
         @config_path : String? = nil,
@@ -61,6 +62,7 @@ module Facet
         @prune_orphans : Bool = false,
         @project_root : String? = nil,
         @jobs : Int32 = Parallel.default_jobs,
+        @config : GodotImportConfigFile? = nil,
       )
       end
     end
@@ -121,7 +123,7 @@ module Facet
 
     def self.run(paths : Array(String), options : GodotImportOptions = GodotImportOptions.new) : GodotImportsReport
       t0 = Time.instant
-      cfg = options.config_path.try { |p| load_config(p) }
+      cfg = options.config || options.config_path.try { |p| load_config(p) }
       proj_root = resolve_project_root(paths, options.project_root)
 
       allowed_suffixes = if cfg && (exts = cfg.extensions) && !exts.empty?
@@ -315,6 +317,7 @@ module Facet
       in_params = false
       found_keys = Set(String).new
       changed = false
+      ends_with_newline = true
       out = String::Builder.new(text.bytesize + 64)
 
       i = 0
@@ -341,6 +344,10 @@ module Facet
           if in_params
             targets.each do |k, v|
               unless found_keys.includes?(k)
+                unless ends_with_newline
+                  out << '\n'
+                  ends_with_newline = true
+                end
                 out << k << '=' << v << '\n'
                 changed = true
               end
@@ -348,6 +355,7 @@ module Facet
           end
           in_params = (stripped == "[params]")
           out << line
+          ends_with_newline = !newline.empty?
           next
         end
 
@@ -359,6 +367,7 @@ module Facet
               found_keys << key
               if cur_val != want_val
                 out << key << '=' << want_val << newline
+                ends_with_newline = !newline.empty?
                 changed = true
                 next
               end
@@ -367,11 +376,16 @@ module Facet
         end
 
         out << line
+        ends_with_newline = !newline.empty?
       end
 
       if in_params
         targets.each do |k, v|
           unless found_keys.includes?(k)
+            unless ends_with_newline
+              out << '\n'
+              ends_with_newline = true
+            end
             out << k << '=' << v << '\n'
             changed = true
           end

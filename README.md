@@ -22,7 +22,7 @@ Add `facet` to your `shard.yml`:
 ```yaml
 dependencies:
   facet:
-    github: spbeck/facet
+    github: spcbeck/facet
 ```
 
 ## CLI Usage
