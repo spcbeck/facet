@@ -1,0 +1,11 @@
+/bin/
+/lib/
+/.shards/
+*.dwarf
+.DS_Store
+bench/.tools/
+bench/assets/
+bench/.work/
+bench/results.json
+ext/**/*.o
+ext/**/*.a

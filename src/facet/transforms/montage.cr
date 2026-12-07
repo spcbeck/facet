@@ -1,0 +1,355 @@
+require "file_utils"
+require "json"
+
+module Facet
+  module Transforms
+    struct MontageOptions
+      getter cols : Int32
+      getter padding : Int32
+      getter bg_rgb : {UInt8, UInt8, UInt8}
+      getter tile_width : Int32?
+      getter tile_height : Int32?
+      getter title : String?
+      getter labels : Array(String)
+      getter quality : Int32
+      getter filter : String
+      getter diff_mode : Bool
+      getter diff_options : ImgDiff::Options
+
+      def initialize(
+        @cols : Int32 = 2,
+        @padding : Int32 = 8,
+        @bg_rgb : {UInt8, UInt8, UInt8} = {24_u8, 28_u8, 34_u8},
+        @tile_width : Int32? = nil,
+        @tile_height : Int32? = nil,
+        @title : String? = nil,
+        @labels : Array(String) = [] of String,
+        @quality : Int32 = 90,
+        @filter : String = "lanczos",
+        @diff_mode : Bool = false,
+        @diff_options : ImgDiff::Options = ImgDiff::Options.new,
+      )
+      end
+    end
+
+    struct MontageReport
+      include JSON::Serializable
+
+      getter output : String
+      getter width : Int32
+      getter height : Int32
+      getter tiles : Int32
+      getter cols : Int32
+      getter rows : Int32
+      getter bytes : Int64
+      getter passed : Bool
+      getter diffs : Array(ImgDiff::Report)?
+      getter failures : Array(String)
+
+      def initialize(
+        @output : String,
+        @width : Int32,
+        @height : Int32,
+        @tiles : Int32,
+        @cols : Int32,
+        @rows : Int32,
+        @bytes : Int64,
+        @passed : Bool = true,
+        @diffs : Array(ImgDiff::Report)? = nil,
+        @failures : Array(String) = [] of String,
+      )
+      end
+    end
+
+    module Montage
+      # Compact 5x7 uppercase/ASCII bitmap glyphs (7 rows of 5-bit masks)
+      FONT_5X7 = {
+        ' ' => {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+        'A' => {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+        'B' => {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
+        'C' => {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
+        'D' => {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C},
+        'E' => {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
+        'F' => {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},
+        'G' => {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
+        'H' => {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+        'I' => {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
+        'J' => {0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C},
+        'K' => {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
+        'L' => {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},
+        'M' => {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
+        'N' => {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11},
+        'O' => {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+        'P' => {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
+        'Q' => {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
+        'R' => {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},
+        'S' => {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},
+        'T' => {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
+        'U' => {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+        'V' => {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},
+        'W' => {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11},
+        'X' => {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},
+        'Y' => {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04},
+        'Z' => {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
+        '0' => {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
+        '1' => {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+        '2' => {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
+        '3' => {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E},
+        '4' => {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
+        '5' => {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+        '6' => {0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E},
+        '7' => {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+        '8' => {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+        '9' => {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E},
+        '.' => {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C},
+        ',' => {0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08},
+        ':' => {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00},
+        '-' => {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},
+        '+' => {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00},
+        '/' => {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10},
+        '%' => {0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13},
+        '(' => {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02},
+        ')' => {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08},
+        '[' => {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E},
+        ']' => {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E},
+        '_' => {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F},
+        '|' => {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
+        '!' => {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
+        '?' => {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04},
+        '#' => {0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00},
+        '=' => {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00},
+      }
+
+      def self.build(inputs : Array(String), output_path : String, options : MontageOptions = MontageOptions.new) : MontageReport
+        raise ValidationError.new("facet montage requires at least one input image") if inputs.empty?
+        raise ValidationError.new("--cols must be >= 1") if options.cols < 1
+        raise ValidationError.new("--padding must be >= 0") if options.padding < 0
+
+        decoded = inputs.map do |path|
+          raise IOError.new("Input image not found: #{path}") unless File.file?(path)
+          raw = File.open(path, "rb", &.getb_to_end)
+          img = NativeImage.decode_rgba(raw)
+          raise ParseError.new("Failed to decode raster image: #{path}") unless img
+          img
+        end
+
+        max_w = decoded.max_of(&.width)
+        max_h = decoded.max_of(&.height)
+        cell_w = options.tile_width || max_w
+        cell_h = options.tile_height || max_h
+        raise ValidationError.new("Tile dimensions must be positive") if cell_w <= 0 || cell_h <= 0
+
+        tiles = decoded.map do |img|
+          if img.width == cell_w && img.height == cell_h
+            img
+          else
+            NativeImage.resize_rgba(img, cell_w, cell_h, options.filter)
+          end
+        end
+
+        render_tiles = tiles
+        effective_cols = options.cols
+        render_labels = options.labels
+        diff_reports : Array(ImgDiff::Report)? = nil
+        all_failures = [] of String
+        label_failed = Array(Bool).new(tiles.size, false)
+        has_labels = !options.labels.empty?
+
+        if options.diff_mode
+          raise ValidationError.new("facet montage --diff requires paired before/after inputs (even count >= 2)") unless tiles.size >= 2 && tiles.size.even?
+          expanded_tiles = [] of NativeImage::DecodedRGBA
+          expanded_labels = [] of String
+          expanded_failed = [] of Bool
+          reports = [] of ImgDiff::Report
+
+          pair_idx = 0
+          i = 0
+          while i < tiles.size
+            b_img = tiles[i]
+            a_img = tiles[i + 1]
+            b_lbl = options.labels[i]? || "BEFORE"
+            a_lbl = options.labels[i + 1]? || "AFTER"
+
+            rep, heat_img = ImgDiff.compare_rgba(
+              b_img,
+              a_img,
+              inputs[i],
+              inputs[i + 1],
+              options.diff_options,
+              generate_heatmap: true
+            )
+            reports << rep
+            unless rep.passed
+              rep.failures.each { |f| all_failures << "pair #{pair_idx + 1} (#{b_lbl} -> #{a_lbl}): #{f}" }
+            end
+
+            diff_lbl = "DIFF | SSIM #{"%.3f" % rep.ssim} | FG #{"%.3f" % rep.fg_ssim} | CHG #{"%.1f" % rep.fg_changed_percent}%"
+            diff_lbl = "FAIL | #{diff_lbl}" unless rep.passed
+
+            expanded_tiles << b_img
+            expanded_tiles << a_img
+            expanded_tiles << (heat_img || a_img)
+
+            expanded_labels << b_lbl
+            expanded_labels << a_lbl
+            expanded_labels << diff_lbl
+
+            expanded_failed << false
+            expanded_failed << false
+            expanded_failed << !rep.passed
+
+            pair_idx += 1
+            i += 2
+          end
+
+          render_tiles = expanded_tiles
+          effective_cols = 3
+          render_labels = expanded_labels
+          label_failed = expanded_failed
+          diff_reports = reports
+          has_labels = true
+        end
+
+        cols = ::Math.min(effective_cols, render_tiles.size)
+        rows = (render_tiles.size + cols - 1) // cols
+        pad = options.padding
+
+        title_h = (options.title && !options.title.not_nil!.empty?) ? 42 : 0
+        label_h = has_labels ? 26 : 0
+
+        canvas_w = pad + cols * (cell_w + pad)
+        canvas_h = title_h + pad + rows * (label_h + cell_h + pad)
+        buf = Bytes.new(canvas_w.to_i64 * canvas_h.to_i64 * 4_i64)
+
+        fill_rect(buf, canvas_w, 0, 0, canvas_w, canvas_h, options.bg_rgb[0], options.bg_rgb[1], options.bg_rgb[2], 255_u8)
+
+        if title_h > 0 && (t_str = options.title)
+          title_bar_col = all_failures.empty? ? {60_u8, 90_u8, 120_u8} : {180_u8, 52_u8, 56_u8}
+          fill_rect(buf, canvas_w, 0, 0, canvas_w, title_h, 16_u8, 20_u8, 26_u8, 255_u8)
+          fill_rect(buf, canvas_w, 0, title_h - 2, canvas_w, 2, title_bar_col[0], title_bar_col[1], title_bar_col[2], 255_u8)
+          draw_text(buf, canvas_w, canvas_h, t_str, 14, 12, 2, 235_u8, 240_u8, 246_u8)
+        end
+
+        render_tiles.each_with_index do |tile, idx|
+          r = idx // cols
+          c = idx % cols
+          x0 = pad + c * (cell_w + pad)
+          y_cell = title_h + pad + r * (label_h + cell_h + pad)
+
+          if has_labels
+            lbl = render_labels[idx]? || ""
+            is_fail_lbl = label_failed[idx]? || false
+            bar_r, bar_g, bar_b = is_fail_lbl ? {110_u8, 28_u8, 32_u8} : {30_u8, 36_u8, 44_u8}
+            fill_rect(buf, canvas_w, x0, y_cell, cell_w, label_h, bar_r, bar_g, bar_b, 255_u8)
+            unless lbl.empty?
+              draw_text(buf, canvas_w, canvas_h, lbl, x0 + 8, y_cell + 6, 2, 210_u8, 224_u8, 236_u8)
+            end
+          end
+
+          blit_tile(buf, canvas_w, tile, x0, y_cell + label_h)
+        end
+
+        canvas_img = NativeImage::DecodedRGBA.new(buf, canvas_w, canvas_h)
+        out_ext = File.extname(output_path).downcase
+        encoded = case out_ext
+                  when ".jpg", ".jpeg"
+                    NativeImage.encode_jpeg(canvas_img, quality: options.quality)
+                  when ".webp"
+                    NativeImage.encode_webp(canvas_img, quality: options.quality, lossless: false) ||
+                      raise ValidationError.new("WebP encoding requires libwebp support")
+                  else
+                    NativeImage.encode_png(canvas_img)
+                  end
+
+        dir = File.dirname(output_path)
+        FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+        File.write(output_path, encoded)
+
+        MontageReport.new(
+          output: output_path,
+          width: canvas_w,
+          height: canvas_h,
+          tiles: render_tiles.size,
+          cols: cols,
+          rows: rows,
+          bytes: encoded.size.to_i64,
+          passed: all_failures.empty?,
+          diffs: diff_reports,
+          failures: all_failures
+        )
+      end
+
+      private def self.fill_rect(
+        buf : Bytes,
+        canvas_w : Int32,
+        rx : Int32,
+        ry : Int32,
+        rw : Int32,
+        rh : Int32,
+        r : UInt8,
+        g : UInt8,
+        b : UInt8,
+        a : UInt8,
+      ) : Nil
+        rh.times do |dy|
+          row_base = (ry + dy).to_i64 * canvas_w.to_i64 * 4_i64
+          rw.times do |dx|
+            off = row_base + (rx + dx).to_i64 * 4_i64
+            buf[off] = r
+            buf[off + 1] = g
+            buf[off + 2] = b
+            buf[off + 3] = a
+          end
+        end
+      end
+
+      private def self.blit_tile(buf : Bytes, canvas_w : Int32, tile : NativeImage::DecodedRGBA, dst_x : Int32, dst_y : Int32) : Nil
+        row_bytes = tile.width.to_i64 * 4_i64
+        tile.height.times do |sy|
+          src_off = sy.to_i64 * row_bytes
+          dst_off = (dst_y + sy).to_i64 * canvas_w.to_i64 * 4_i64 + dst_x.to_i64 * 4_i64
+          buf[dst_off, row_bytes].copy_from(tile.pixels[src_off, row_bytes])
+        end
+      end
+
+      private def self.draw_text(
+        buf : Bytes,
+        canvas_w : Int32,
+        canvas_h : Int32,
+        text : String,
+        start_x : Int32,
+        start_y : Int32,
+        scale : Int32,
+        r : UInt8,
+        g : UInt8,
+        b : UInt8,
+      ) : Nil
+        cx = start_x
+        text.upcase.each_char do |ch|
+          glyph = FONT_5X7[ch]? || FONT_5X7[' '].not_nil!
+          glyph.each_with_index do |bits, row|
+            5.times do |col|
+              next if (bits & (1 << (4 - col))) == 0
+              py = start_y + row * scale
+              px = cx + col * scale
+              scale.times do |sy|
+                y = py + sy
+                next if y < 0 || y >= canvas_h
+                scale.times do |sx|
+                  x = px + sx
+                  next if x < 0 || x >= canvas_w
+                  off = (y.to_i64 * canvas_w.to_i64 + x.to_i64) * 4_i64
+                  buf[off] = r
+                  buf[off + 1] = g
+                  buf[off + 2] = b
+                  buf[off + 3] = 255_u8
+                end
+              end
+            end
+          end
+          cx += 6 * scale
+        end
+      end
+    end
+  end
+end

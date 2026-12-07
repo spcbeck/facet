@@ -1,0 +1,308 @@
+require "json"
+
+module Facet
+  module BudgetConfig
+    class RuleConfig
+      include JSON::Serializable
+
+      property match : String?
+      property max_triangles : String | Int64?
+      property min_triangles : String | Int64?
+      property max_draw_calls : Int32?
+      property max_texture_size : Int32?
+      property max_file_size : String | Int64?
+      property require_pow2 : Bool?
+      property strict : Bool?
+      property deep : Bool?
+      property require_nodes : Array(String)?
+      property require_animations : Array(String)?
+      property require_normals : Bool?
+      property require_uvs : String?
+      property target_length : Float64?
+      property length_axis : String | Int32?
+      property length_tol : Float64?
+      property no_anim_overlaps : Bool?
+      property forbid_node_prefixes : Array(String)?
+      property require_node_prefixes : Hash(String, Int32)?
+      property check_uv_bounds : Bool?
+      property min_uv_utilization : Float64?
+      property check_degenerate_tris : Bool?
+      property check_textures : Bool?
+      property check_normal_maps : Bool?
+      property min_texture_std : Float64?
+      property max_uv_overlap : Float64?
+      property min_texel_density : Float64?
+      property max_texel_density : Float64?
+      property check_non_manifold : Bool?
+
+      def initialize(
+        @match : String? = nil,
+        @max_triangles : String | Int64? = nil,
+        @min_triangles : String | Int64? = nil,
+        @max_draw_calls : Int32? = nil,
+        @max_texture_size : Int32? = nil,
+        @max_file_size : String | Int64? = nil,
+        @require_pow2 : Bool? = nil,
+        @strict : Bool? = nil,
+        @deep : Bool? = nil,
+        @require_nodes : Array(String)? = nil,
+        @require_animations : Array(String)? = nil,
+        @require_normals : Bool? = nil,
+        @require_uvs : String? = nil,
+        @target_length : Float64? = nil,
+        @length_axis : String | Int32? = nil,
+        @length_tol : Float64? = nil,
+        @no_anim_overlaps : Bool? = nil,
+        @forbid_node_prefixes : Array(String)? = nil,
+        @require_node_prefixes : Hash(String, Int32)? = nil,
+        @check_uv_bounds : Bool? = nil,
+        @min_uv_utilization : Float64? = nil,
+        @check_degenerate_tris : Bool? = nil,
+        @check_textures : Bool? = nil,
+        @check_normal_maps : Bool? = nil,
+        @min_texture_std : Float64? = nil,
+        @max_uv_overlap : Float64? = nil,
+        @min_texel_density : Float64? = nil,
+        @max_texel_density : Float64? = nil,
+        @check_non_manifold : Bool? = nil,
+      )
+      end
+    end
+
+    class BudgetConfigFile
+      include JSON::Serializable
+
+      property defaults : RuleConfig?
+      property rules : Array(RuleConfig)?
+
+      def initialize(@defaults : RuleConfig? = nil, @rules : Array(RuleConfig)? = nil)
+      end
+    end
+
+    def self.load(path : String) : BudgetConfigFile
+      if !File.exists?(path) || File.directory?(path)
+        raise IOError.new("Budget config file not found: #{path}")
+      end
+      BudgetConfigFile.from_json(File.read(path))
+    rescue ex : JSON::Error
+      raise ParseError.new("Invalid budget config JSON in #{path}: #{ex.message}")
+    end
+
+    def self.resolve_for(
+      file_path : String,
+      config_file : BudgetConfigFile,
+      cli_overrides : Checker::CheckConfig = Checker::CheckConfig.new,
+      cli_set : Set(String) = Set(String).new,
+    ) : Checker::CheckConfig
+      merged = RuleConfig.new
+
+      if defs = config_file.defaults
+        apply_rule(merged, defs)
+      end
+
+      if rules = config_file.rules
+        rules.each do |rule|
+          if pat = rule.match
+            if glob_match?(pat, file_path)
+              apply_rule(merged, rule)
+            end
+          end
+        end
+      end
+
+      max_tris = if cli_set.includes?("max_triangles")
+                   cli_overrides.max_triangles
+                 else
+                   parse_count_opt(merged.max_triangles)
+                 end
+
+      min_tris = if cli_set.includes?("min_triangles")
+                   cli_overrides.min_triangles
+                 else
+                   parse_count_opt(merged.min_triangles)
+                 end
+
+      max_dc = cli_set.includes?("max_draw_calls") ? cli_overrides.max_draw_calls : merged.max_draw_calls
+      max_tex = cli_set.includes?("max_texture_size") ? cli_overrides.max_texture_size : merged.max_texture_size
+
+      max_bytes = if cli_set.includes?("max_file_size")
+                    cli_overrides.max_file_size
+                  else
+                    parse_bytes_opt(merged.max_file_size)
+                  end
+
+      req_pow2 = cli_set.includes?("require_pow2") ? cli_overrides.require_pow2? : (merged.require_pow2 == true)
+      strict = cli_set.includes?("strict") ? cli_overrides.strict? : (merged.strict == true)
+      deep = cli_set.includes?("deep") ? cli_overrides.deep? : (merged.deep == true)
+
+      req_nodes = cli_set.includes?("require_nodes") ? cli_overrides.require_nodes : (merged.require_nodes || [] of String)
+      req_anims = cli_set.includes?("require_animations") ? cli_overrides.require_animations : (merged.require_animations || [] of String)
+      req_normals = cli_set.includes?("require_normals") ? cli_overrides.require_normals? : (merged.require_normals == true)
+      req_uvs = cli_set.includes?("require_uvs") ? cli_overrides.require_uvs : merged.require_uvs
+
+      target_len = cli_set.includes?("target_length") ? cli_overrides.target_length : merged.target_length
+      axis = if cli_set.includes?("length_axis")
+               cli_overrides.length_axis
+             else
+               parse_axis_opt(merged.length_axis)
+             end
+      tol = cli_set.includes?("length_tol") ? cli_overrides.length_tol : (merged.length_tol || 0.25)
+      no_overlaps = cli_set.includes?("check_animation_overlaps") ? cli_overrides.check_animation_overlaps? : (merged.no_anim_overlaps == true)
+      forbid_pref = cli_set.includes?("forbid_node_prefixes") ? cli_overrides.forbid_node_prefixes : (merged.forbid_node_prefixes || [] of String)
+      req_pref = cli_set.includes?("require_node_prefixes") ? cli_overrides.require_node_prefixes : (merged.require_node_prefixes || Hash(String, Int32).new)
+      uv_bounds = cli_set.includes?("check_uv_bounds") ? cli_overrides.check_uv_bounds? : (merged.check_uv_bounds == true)
+      min_uv_util = cli_set.includes?("min_uv_utilization") ? cli_overrides.min_uv_utilization : merged.min_uv_utilization
+      deg_tris = cli_set.includes?("check_degenerate_tris") ? cli_overrides.check_degenerate_tris? : (merged.check_degenerate_tris == true)
+      chk_tex = cli_set.includes?("check_textures") ? cli_overrides.check_textures? : (merged.check_textures == true)
+      chk_norm = cli_set.includes?("check_normal_maps") ? cli_overrides.check_normal_maps? : (merged.check_normal_maps == true)
+      min_tex_std = cli_set.includes?("min_texture_std") ? cli_overrides.min_texture_std : (merged.min_texture_std || cli_overrides.min_texture_std)
+      max_uv_ov = cli_set.includes?("max_uv_overlap") ? cli_overrides.max_uv_overlap : merged.max_uv_overlap
+      min_td = cli_set.includes?("min_texel_density") ? cli_overrides.min_texel_density : merged.min_texel_density
+      max_td = cli_set.includes?("max_texel_density") ? cli_overrides.max_texel_density : merged.max_texel_density
+      chk_nm = cli_set.includes?("check_non_manifold") ? cli_overrides.check_non_manifold? : (merged.check_non_manifold == true)
+
+      Checker::CheckConfig.new(
+        max_triangles: max_tris,
+        min_triangles: min_tris,
+        max_draw_calls: max_dc,
+        max_texture_size: max_tex,
+        max_file_size: max_bytes,
+        require_pow2: req_pow2,
+        strict: strict,
+        deep: deep,
+        require_nodes: req_nodes,
+        require_animations: req_anims,
+        require_normals: req_normals,
+        require_uvs: req_uvs,
+        target_length: target_len,
+        length_axis: axis,
+        length_tol: tol,
+        check_animation_overlaps: no_overlaps,
+        forbid_node_prefixes: forbid_pref,
+        require_node_prefixes: req_pref,
+        check_uv_bounds: uv_bounds,
+        min_uv_utilization: min_uv_util,
+        check_degenerate_tris: deg_tris,
+        check_textures: chk_tex,
+        check_normal_maps: chk_norm,
+        min_texture_std: min_tex_std,
+        max_uv_overlap: max_uv_ov,
+        min_texel_density: min_td,
+        max_texel_density: max_td,
+        check_non_manifold: chk_nm
+      )
+    end
+
+    def self.glob_match?(pattern : String, path : String) : Bool
+      norm_path = path.gsub('\\', '/')
+      norm_pat = pattern.gsub('\\', '/')
+
+      target = norm_pat.includes?('/') ? norm_path : File.basename(norm_path)
+      regex_str = String.build do |io|
+        if norm_pat.starts_with?('/')
+          io << '^'
+        elsif norm_pat.includes?('/') && !norm_pat.starts_with?("**/")
+          io << "(?:^|/)"
+        else
+          io << '^'
+        end
+
+        i = 0
+        while i < norm_pat.size
+          c = norm_pat[i]
+          if c == '*'
+            if i + 1 < norm_pat.size && norm_pat[i + 1] == '*'
+              if i + 2 < norm_pat.size && norm_pat[i + 2] == '/'
+                io << "(?:.*/)?"
+                i += 3
+                next
+              else
+                io << ".*"
+                i += 2
+                next
+              end
+            else
+              io << "[^/]*"
+            end
+          elsif c == '?'
+            io << "[^/]"
+          else
+            io << Regex.escape(c.to_s)
+          end
+          i += 1
+        end
+        io << '$'
+      end
+
+      Regex.new(regex_str).matches?(target)
+    end
+
+    private def self.apply_rule(dst : RuleConfig, src : RuleConfig) : Nil
+      dst.max_triangles = src.max_triangles unless src.max_triangles.nil?
+      dst.min_triangles = src.min_triangles unless src.min_triangles.nil?
+      dst.max_draw_calls = src.max_draw_calls unless src.max_draw_calls.nil?
+      dst.max_texture_size = src.max_texture_size unless src.max_texture_size.nil?
+      dst.max_file_size = src.max_file_size unless src.max_file_size.nil?
+      dst.require_pow2 = src.require_pow2 unless src.require_pow2.nil?
+      dst.strict = src.strict unless src.strict.nil?
+      dst.deep = src.deep unless src.deep.nil?
+      dst.require_nodes = src.require_nodes unless src.require_nodes.nil?
+      dst.require_animations = src.require_animations unless src.require_animations.nil?
+      dst.require_normals = src.require_normals unless src.require_normals.nil?
+      dst.require_uvs = src.require_uvs unless src.require_uvs.nil?
+      dst.target_length = src.target_length unless src.target_length.nil?
+      dst.length_axis = src.length_axis unless src.length_axis.nil?
+      dst.length_tol = src.length_tol unless src.length_tol.nil?
+      dst.no_anim_overlaps = src.no_anim_overlaps unless src.no_anim_overlaps.nil?
+      dst.forbid_node_prefixes = src.forbid_node_prefixes unless src.forbid_node_prefixes.nil?
+      dst.require_node_prefixes = src.require_node_prefixes unless src.require_node_prefixes.nil?
+      dst.check_uv_bounds = src.check_uv_bounds unless src.check_uv_bounds.nil?
+      dst.min_uv_utilization = src.min_uv_utilization unless src.min_uv_utilization.nil?
+      dst.check_degenerate_tris = src.check_degenerate_tris unless src.check_degenerate_tris.nil?
+      dst.check_textures = src.check_textures unless src.check_textures.nil?
+      dst.check_normal_maps = src.check_normal_maps unless src.check_normal_maps.nil?
+      dst.min_texture_std = src.min_texture_std unless src.min_texture_std.nil?
+      dst.max_uv_overlap = src.max_uv_overlap unless src.max_uv_overlap.nil?
+      dst.min_texel_density = src.min_texel_density unless src.min_texel_density.nil?
+      dst.max_texel_density = src.max_texel_density unless src.max_texel_density.nil?
+      dst.check_non_manifold = src.check_non_manifold unless src.check_non_manifold.nil?
+    end
+
+    private def self.parse_count_opt(val : String | Int64?) : Int64?
+      case val
+      when Nil    then nil
+      when Int64  then val
+      when String then Checker.parse_count(val)
+      end
+    rescue ex : ArgumentError
+      raise ValidationError.new(ex.message || "Invalid count in budget config")
+    end
+
+    private def self.parse_bytes_opt(val : String | Int64?) : Int64?
+      case val
+      when Nil    then nil
+      when Int64  then val
+      when String then Checker.parse_bytes(val)
+      end
+    rescue ex : ArgumentError
+      raise ValidationError.new(ex.message || "Invalid byte size in budget config")
+    end
+
+    private def self.parse_axis_opt(val : String | Int32?) : Int32
+      case val
+      when Nil   then 2
+      when Int32 then val
+      when String
+        case val.downcase
+        when "x", "0" then 0
+        when "y", "1" then 1
+        when "z", "2" then 2
+        else
+          raise ValidationError.new("Invalid length_axis '#{val}' in budget config")
+        end
+      else
+        2
+      end
+    end
+  end
+end

@@ -1,0 +1,164 @@
+require "./spec_helper"
+
+private def sample_import_text(mode : Int32 = 2, norm : Int32 = 0, mips : Bool = true, limit : Int32 = 0) : String
+  <<-IMP
+  [remap]
+
+  importer="texture"
+  type="CompressedTexture2D"
+  uid="uid://test123"
+  path="res://.godot/imported/kept_asset.png-1234.ctex"
+
+  [deps]
+
+  source_file="res://packs/test/kept_asset.png"
+  dest_files=["res://.godot/imported/kept_asset.png-1234.ctex"]
+
+  [params]
+
+  compress/mode=#{mode}
+  compress/normal_map=#{norm}
+  mipmaps/generate=#{mips ? "true" : "false"}
+  process/size_limit=#{limit}
+  custom/keep_me=42
+  IMP
+end
+
+describe "facet godot-imports and facet montage" do
+  it "normalizes .png.import params according to config rules and prunes orphan .ctex files" do
+    FacetFixtures.with_temp_dir do |proj|
+      File.write(File.join(proj, "project.godot"), "config_version=5\n")
+      ui_dir = File.join(proj, "packs", "gcw", "assets", "textures", "portraits")
+      wep_dir = File.join(proj, "packs", "gcw", "assets", "models", "weapons")
+      ship_dir = File.join(proj, "packs", "gcw", "assets", "models", "ships")
+      imp_dir = File.join(proj, ".godot", "imported")
+      [ui_dir, wep_dir, ship_dir, imp_dir].each { |d| Dir.mkdir_p(d) }
+
+      # 1. Portrait (wrongly set to mode=2, mips=true) -> should become mode=0, mips=false, size_limit=0
+      p_ui = File.join(ui_dir, "pilot.png")
+      File.write(p_ui, FacetFixtures.make_png(512, 512))
+      File.write(p_ui + ".import", sample_import_text(mode: 2, mips: true, limit: 256))
+
+      # 2. Fighter weapon 2048px -> cap 512 => size_limit=512, normal_map=0
+      p_wep = File.join(wep_dir, "weapon_laser.png")
+      File.write(p_wep, FacetFixtures.make_png(2048, 2048))
+      File.write(p_wep + ".import", sample_import_text(mode: 0, norm: 0, mips: false, limit: 0))
+
+      # 3. Ship normal 2048px + ship ORM 2048px (ORM clamped to 1024, normal stays 2048 => size_limit=0)
+      p_norm = File.join(ship_dir, "corvette_normal.png")
+      File.write(p_norm, FacetFixtures.make_png(2048, 2048))
+      File.write(p_norm + ".import", sample_import_text(mode: 2, norm: 0, mips: true, limit: 0))
+
+      p_orm = File.join(ship_dir, "corvette_orm.png")
+      File.write(p_orm, FacetFixtures.make_png(2048, 2048))
+      File.write(p_orm + ".import", sample_import_text(mode: 2, norm: 0, mips: true, limit: 0))
+
+      # Referenced vs orphaned .ctex files
+      File.write(File.join(imp_dir, "kept_asset.png-1234.ctex"), "KEEP")
+      orphan_path = File.join(imp_dir, "stale_asset.png-9999.ctex")
+      File.write(orphan_path, "STALE_BYTES")
+
+      cfg_path = File.join(proj, "godot_imports.json")
+      File.write(cfg_path, <<-JSON)
+      {
+        "rules": [
+          { "match": "**/assets/textures/portraits/**", "kind": "2d_ui" },
+          { "match": "**/assets/models/**", "kind": "3d_auto", "max_size": 2048, "orm_max_size": 1024 },
+          { "match": "**/assets/models/weapons/**", "kind": "3d_auto", "max_size": 1024, "orm_max_size": 1024 },
+          { "match": "**/assets/models/weapons/weapon_*", "kind": "3d_auto", "max_size": 512, "orm_max_size": 512 }
+        ]
+      }
+      JSON
+
+      # --check fails with exit code 1 before fixing
+      chk_out = IO::Memory.new
+      chk_err = IO::Memory.new
+      chk_code = Facet::CLI.run(
+        ["godot-imports", File.join(proj, "packs"), "--config", cfg_path, "--project-root", proj, "--check", "--fail-unknown", "--prune-orphans", "--json"],
+        chk_out,
+        chk_err
+      )
+      chk_code.should eq(1)
+      chk_rep = Facet::GodotImports::GodotImportsReport.from_json(chk_out.to_s)
+      chk_rep.modified_files.should eq(4)
+      chk_rep.orphans_found.should eq(1)
+      chk_rep.orphans_removed.should eq(0)
+      File.exists?(orphan_path).should be_true
+
+      # Fix in place + prune orphans
+      fix_out = IO::Memory.new
+      fix_err = IO::Memory.new
+      fix_code = Facet::CLI.run(
+        ["godot-imports", File.join(proj, "packs"), "--config", cfg_path, "--project-root", proj, "--fail-unknown", "--prune-orphans", "--json"],
+        fix_out,
+        fix_err
+      )
+      fix_code.should eq(0)
+      fix_rep = Facet::GodotImports::GodotImportsReport.from_json(fix_out.to_s)
+      fix_rep.modified_files.should eq(4)
+      fix_rep.orphans_found.should eq(1)
+      fix_rep.orphans_removed.should eq(1)
+      File.exists?(orphan_path).should be_false
+      File.exists?(File.join(imp_dir, "kept_asset.png-1234.ctex")).should be_true
+
+      ui_txt = File.read(p_ui + ".import")
+      ui_txt.should contain("compress/mode=0")
+      ui_txt.should contain("mipmaps/generate=false")
+      ui_txt.should contain("custom/keep_me=42")
+
+      wep_txt = File.read(p_wep + ".import")
+      wep_txt.should contain("process/size_limit=512")
+
+      norm_txt = File.read(p_norm + ".import")
+      norm_txt.should contain("compress/normal_map=1")
+      norm_txt.should contain("process/size_limit=0")
+
+      orm_txt = File.read(p_orm + ".import")
+      orm_txt.should contain("compress/normal_map=0")
+      orm_txt.should contain("process/size_limit=1024")
+
+      # Second --check is clean (exit 0)
+      rechk_out = IO::Memory.new
+      rechk_code = Facet::CLI.run(
+        ["godot-imports", File.join(proj, "packs"), "--config", cfg_path, "--project-root", proj, "--check", "--fail-unknown", "--prune-orphans"],
+        rechk_out,
+        chk_err
+      )
+      rechk_code.should eq(0)
+    end
+  end
+
+  it "stitches multiple images into a titled and labeled montage grid" do
+    FacetFixtures.with_temp_dir do |dir|
+      buf_a = Bytes.new(64 * 48 * 4, 200_u8)
+      buf_b = Bytes.new(64 * 48 * 4, 90_u8)
+      p_a = File.join(dir, "a.png")
+      p_b = File.join(dir, "b.png")
+      out_png = File.join(dir, "grid.png")
+
+      File.write(p_a, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf_a, 64, 48)))
+      File.write(p_b, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf_b, 64, 48)))
+
+      stdout = IO::Memory.new
+      stderr = IO::Memory.new
+      code = Facet::CLI.run(
+        ["montage", p_a, p_b, "-o", out_png, "--cols", "2", "--padding", "4", "--title", "TEST GRID", "--labels", "BEFORE,AFTER", "--json"],
+        stdout,
+        stderr
+      )
+      code.should eq(0)
+      rep = Facet::Transforms::MontageReport.from_json(stdout.to_s)
+      rep.tiles.should eq(2)
+      rep.cols.should eq(2)
+      rep.rows.should eq(1)
+      # width = 4 + 2*(64+4) = 140; height = 42 + 4 + 1*(26+48+4) = 124
+      rep.width.should eq(140)
+      rep.height.should eq(124)
+
+      info = Facet::ImageInfo.inspect(File.open(out_png, "rb", &.getb_to_end))
+      info.mime_type.should eq("image/png")
+      info.width.should eq(140)
+      info.height.should eq(124)
+    end
+  end
+end

@@ -1,0 +1,81 @@
+require "digest/sha256"
+require "file_utils"
+require "random/secure"
+
+module Facet
+  module Cache
+    def self.hash_file(path : String) : String
+      raise IOError.new("File not found for hashing: #{path}") unless File.file?(path)
+      digest = Digest::SHA256.new
+      buf = Bytes.new(65536)
+      File.open(path, "rb") do |io|
+        while (n = io.read(buf)) > 0
+          digest.update(buf[0, n])
+        end
+      end
+      digest.final.hexstring
+    end
+
+    def self.build_key(op : String, input_path : String, options_sig : String) : String
+      file_hash = hash_file(input_path)
+      Digest::SHA256.hexdigest("v=#{Facet::VERSION}|op=#{op}|opts=#{options_sig}|file=#{file_hash}")
+    end
+
+    def self.get_json(cache_dir : String, key : String) : String?
+      path = shard_path(cache_dir, key, ".json")
+      return nil unless File.file?(path)
+      File.read(path)
+    rescue
+      nil
+    end
+
+    def self.put_json(cache_dir : String, key : String, json_str : String) : Nil
+      atomic_write(shard_path(cache_dir, key, ".json"), json_str.to_slice)
+    end
+
+    def self.restore_artifact(cache_dir : String, key : String, dest_path : String) : String?
+      bin_path = shard_path(cache_dir, key, ".bin")
+      meta_path = shard_path(cache_dir, key, ".meta.json")
+      return nil unless File.file?(bin_path) && File.file?(meta_path)
+
+      meta = File.read(meta_path)
+      dir = File.dirname(dest_path)
+      FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+      tmp_dest = "#{dest_path}.tmp.#{Random::Secure.hex(6)}"
+      File.copy(bin_path, tmp_dest)
+      File.rename(tmp_dest, dest_path)
+      meta
+    rescue
+      nil
+    end
+
+    def self.store_artifact(cache_dir : String, key : String, output_path : String, meta_json : String) : Nil
+      return unless File.file?(output_path)
+      atomic_copy(output_path, shard_path(cache_dir, key, ".bin"))
+      atomic_write(shard_path(cache_dir, key, ".meta.json"), meta_json.to_slice)
+    rescue
+      nil
+    end
+
+    private def self.shard_path(cache_dir : String, key : String, ext : String) : String
+      shard = key.size >= 2 ? key[0, 2] : "00"
+      File.join(cache_dir, shard, "#{key}#{ext}")
+    end
+
+    private def self.atomic_write(dest : String, bytes : Bytes) : Nil
+      dir = File.dirname(dest)
+      FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+      tmp = "#{dest}.tmp.#{Random::Secure.hex(6)}"
+      File.write(tmp, bytes)
+      File.rename(tmp, dest)
+    end
+
+    private def self.atomic_copy(src : String, dest : String) : Nil
+      dir = File.dirname(dest)
+      FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+      tmp = "#{dest}.tmp.#{Random::Secure.hex(6)}"
+      File.copy(src, tmp)
+      File.rename(tmp, dest)
+    end
+  end
+end

@@ -1,0 +1,17 @@
+Globs:
+  - src/**/*.cr
+  - spec/**/*.cr
+
+# glTF schema traversal, binary validators, mesh transforms, and CLI option parsers
+# are inherently branch-heavy; disable strict cyclomatic complexity limits.
+Metrics/CyclomaticComplexity:
+  Enabled: false
+
+# Allow `.not_nil!` assertions in specs while enforcing nil-safe narrowing in src/.
+Lint/NotNil:
+  Excluded:
+    - spec/**/*.cr
+
+# Allow `z` (3D coordinate) alongside Ameba's default `x` and `y` in block parameters.
+Naming/BlockParameterName:
+  AllowedNames: [a, b, e, i, j, k, v, x, y, z, k1, k2, v1, v2, db, ex, id, io, ip, op, tx, wg, ws]

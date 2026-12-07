@@ -1,0 +1,5 @@
+require "spec"
+require "file_utils"
+require "../src/facet"
+require "../src/facet/cli"
+require "./support/fixtures"
