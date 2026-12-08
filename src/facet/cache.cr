@@ -18,14 +18,28 @@ module Facet
 
     def self.build_key(op : String, input_path : String, options_sig : String) : String
       file_hash = hash_file(input_path)
-      Digest::SHA256.hexdigest("v=#{Facet::VERSION}|op=#{op}|opts=#{options_sig}|file=#{file_hash}")
+      payload = "v=#{Facet::VERSION}|op=#{op}|opts=#{options_sig}|file=#{file_hash}"
+      if File.extname(input_path).downcase == ".gltf"
+        deps = begin
+          Document.external_dependencies(input_path)
+        rescue Facet::Error | IO::Error
+          [] of String
+        end
+        unless deps.empty?
+          dep_parts = deps.map do |dep|
+            File.file?(dep) ? "#{dep}=#{hash_file(dep)}" : "#{dep}=MISSING"
+          end
+          payload = "#{payload}|deps=#{dep_parts.join(",")}"
+        end
+      end
+      Digest::SHA256.hexdigest(payload)
     end
 
     def self.get_json(cache_dir : String, key : String) : String?
       path = shard_path(cache_dir, key, ".json")
       return nil unless File.file?(path)
       File.read(path)
-    rescue
+    rescue IO::Error
       nil
     end
 
@@ -45,7 +59,7 @@ module Facet
       File.copy(bin_path, tmp_dest)
       File.rename(tmp_dest, dest_path)
       meta
-    rescue
+    rescue IO::Error
       nil
     end
 
@@ -53,7 +67,7 @@ module Facet
       return unless File.file?(output_path)
       atomic_copy(output_path, shard_path(cache_dir, key, ".bin"))
       atomic_write(shard_path(cache_dir, key, ".meta.json"), meta_json.to_slice)
-    rescue
+    rescue IO::Error
       nil
     end
 

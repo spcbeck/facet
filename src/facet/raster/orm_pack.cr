@@ -1,4 +1,3 @@
-require "crimage"
 require "json"
 
 module Facet
@@ -83,15 +82,16 @@ module Facet
           raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
         end
 
-        target_mime = resolve_target_mime(output_path, options.format)
+        target_fmt = resolve_target_format(output_path, options.format)
+        target_mime = target_fmt.mime_type
 
         ao_img = options.ao_path.try { |path| load_raster(path) }
         rough_img = options.roughness_path.try { |path| load_raster(path) }
         metal_img = options.metallic_path.try { |path| load_raster(path) }
 
         loaded = [ao_img, rough_img, metal_img].compact
-        max_w = loaded.max_of(&.bounds.width)
-        max_h = loaded.max_of(&.bounds.height)
+        max_w = loaded.max_of(&.width)
+        max_h = loaded.max_of(&.height)
 
         target_w, target_h = if limit = options.size
                                raise ValidationError.new("Target size must be > 0 (got #{limit})") if limit <= 0
@@ -106,9 +106,9 @@ module Facet
                                {max_w, max_h}
                              end
 
-        ao_ch = ao_img.try { |img| extract_luma_channel(ensure_size(img, target_w, target_h), target_w, target_h) }
-        rough_ch = rough_img.try { |img| extract_luma_channel(ensure_size(img, target_w, target_h), target_w, target_h) }
-        metal_ch = metal_img.try { |img| extract_luma_channel(ensure_size(img, target_w, target_h), target_w, target_h) }
+        ao_ch = ao_img.try { |img| extract_luma_channel(ensure_size(img, target_w, target_h)) }
+        rough_ch = rough_img.try { |img| extract_luma_channel(ensure_size(img, target_w, target_h)) }
+        metal_ch = metal_img.try { |img| extract_luma_channel(ensure_size(img, target_w, target_h)) }
 
         pixel_count = target_w * target_h
         out_pix = Bytes.new(pixel_count * 4)
@@ -125,8 +125,8 @@ module Facet
           out_pix[base + 3] = 255_u8
         end
 
-        packed = CrImage::RGBA.from_buffer(out_pix, target_w, target_h)
-        encoded = encode_image(packed, target_mime, options.quality)
+        packed = NativeImage::DecodedRGBA.new(out_pix, target_w, target_h)
+        encoded = encode_rgba(packed, target_fmt, options.quality, webp_lossless: false)
 
         dir = File.dirname(output_path)
         Dir.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
@@ -154,14 +154,8 @@ module Facet
         raise IOError.new("Input ORM image not found: #{input_path}") unless File.file?(input_path)
         raise ValidationError.new("Image quality must be between 1 and 100 (got #{quality})") if quality < 1 || quality > 100
 
-        norm_fmt = format.downcase
-        ext, mime = case norm_fmt
-                    when "png"         then {".png", "image/png"}
-                    when "jpeg", "jpg" then {".jpg", "image/jpeg"}
-                    when "webp"        then {".webp", "image/webp"}
-                    else
-                      raise ValidationError.new("Unsupported ORM unpack format '#{format}' (expected png, jpeg, or webp)")
-                    end
+        fmt = ImageFormat.parse(format, allow_ktx2: false)
+        ext = fmt.extension
 
         raw = File.open(input_path, "rb", &.getb_to_end)
         decoded = NativeImage.decode_rgba(raw) || raise ParseError.new("Failed to decode ORM image: #{input_path}")
@@ -194,15 +188,7 @@ module Facet
             buf[off + 3] = 255_u8
           end
           ch_img = NativeImage::DecodedRGBA.new(buf, w, h)
-          encoded = case mime
-                    when "image/jpeg"
-                      NativeImage.encode_jpeg(ch_img, quality: quality)
-                    when "image/webp"
-                      NativeImage.encode_webp(ch_img, quality: quality, lossless: true) ||
-                        raise ValidationError.new("WebP encoding requires libwebp support")
-                    else
-                      NativeImage.encode_png(ch_img)
-                    end
+          encoded = encode_rgba(ch_img, fmt, quality, webp_lossless: true)
           File.write(dest_path, encoded)
         end
 
@@ -216,113 +202,60 @@ module Facet
         )
       end
 
-      private def self.resolve_target_mime(output_path : String, format : String?) : String
-        fmt = if f = format
-                f.downcase
-              else
-                ext = File.extname(output_path).downcase
-                case ext
-                when ".jpg", ".jpeg" then "jpeg"
-                when ".webp"         then "webp"
-                else                      "png"
-                end
-              end
-
-        case fmt
-        when "png"         then "image/png"
-        when "jpeg", "jpg" then "image/jpeg"
-        when "webp"        then "image/webp"
+      private def self.resolve_target_format(output_path : String, format : String?) : ImageFormat
+        if f = format
+          ImageFormat.parse(f, allow_ktx2: false)
         else
-          raise ValidationError.new("Unsupported ORM output format '#{fmt}' (expected png, jpeg, or webp)")
+          fmt = ImageFormat.from_extension(File.extname(output_path))
+          fmt.ktx2? ? ImageFormat::Png : fmt
         end
       end
 
-      private def self.load_raster(path : String) : CrImage::Image
+      private def self.load_raster(path : String) : NativeImage::DecodedRGBA
         if !File.exists?(path) || File.directory?(path)
           raise IOError.new("Input image file not found: #{path}")
         end
         bytes = File.read(path).to_slice
         fallback_mime = ImageInfo.mime_for_extension(File.extname(path))
         info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
-        io = IO::Memory.new(bytes)
 
         case info.mime_type
-        when "image/png"
-          CrImage::PNG.read(io)
-        when "image/jpeg", "image/jpg"
-          CrImage::JPEG.read(io)
-        when "image/webp"
-          CrImage::WEBP.read(io)
+        when "image/png", "image/jpeg", "image/jpg", "image/webp"
+          NativeImage.decode_rgba(bytes) || raise ParseError.new("Failed to decode image #{path}")
         else
           raise ValidationError.new("Unsupported raster image format '#{info.mime_type}' for #{path} (expected PNG, JPEG, or WebP)")
         end
-      rescue ex : CrImage::Error
-        raise ParseError.new("Failed to decode image #{path}: #{ex.message}")
       end
 
-      private def self.ensure_size(img : CrImage::Image, w : Int32, h : Int32) : CrImage::Image
-        b = img.bounds
-        return img if b.width == w && b.height == h
-        CrImage::Transform.resize_bilinear(img, w, h)
+      private def self.ensure_size(img : NativeImage::DecodedRGBA, w : Int32, h : Int32) : NativeImage::DecodedRGBA
+        return img if img.width == w && img.height == h
+        NativeImage.resize_rgba(img, w, h, ResizeFilter::Bilinear)
       end
 
-      private def self.extract_luma_channel(img : CrImage::Image, w : Int32, h : Int32) : Bytes
-        out_bytes = Bytes.new(w * h)
-        b = img.bounds
-
-        if img.is_a?(CrImage::Gray) && b.min.x == 0 && b.min.y == 0
-          pix = img.pix
-          stride = img.stride
-          h.times do |y|
-            src_row = pix[y * stride, w]
-            src_row.copy_to(out_bytes[y * w, w])
-          end
-          return out_bytes
-        end
-
-        if (img.is_a?(CrImage::RGBA) || img.is_a?(CrImage::NRGBA)) && b.min.x == 0 && b.min.y == 0
-          pix = img.pix
-          stride = img.stride
-          h.times do |y|
-            row_off = y * stride
-            dst_off = y * w
-            w.times do |x|
-              px = row_off + x * 4
-              r = pix[px].to_i32
-              g = pix[px + 1].to_i32
-              bl = pix[px + 2].to_i32
-              out_bytes[dst_off + x] = ((r * 77 + g * 150 + bl * 29) >> 8).to_u8
-            end
-          end
-          return out_bytes
-        end
-
-        x0 = b.min.x
-        y0 = b.min.y
-        h.times do |y|
-          dst_off = y * w
-          w.times do |x|
-            r, g, bl, _ = img.at(x0 + x, y0 + y).rgba
-            luma = (((r.to_i32 >> 8) * 77 + (g.to_i32 >> 8) * 150 + (bl.to_i32 >> 8) * 29) >> 8).to_u8
-            out_bytes[dst_off + x] = luma
-          end
+      private def self.extract_luma_channel(img : NativeImage::DecodedRGBA) : Bytes
+        pixel_count = img.width * img.height
+        out_bytes = Bytes.new(pixel_count)
+        pix = img.pixels
+        pixel_count.times do |i|
+          base = i * 4
+          r = pix[base].to_i32
+          g = pix[base + 1].to_i32
+          bl = pix[base + 2].to_i32
+          out_bytes[i] = ((r * 77 + g * 150 + bl * 29) >> 8).to_u8
         end
         out_bytes
       end
 
-      private def self.encode_image(img : CrImage::Image, mime : String, quality : Int32) : Bytes
-        io = IO::Memory.new
-        case mime
-        when "image/png"
-          CrImage::PNG.write(io, img)
-        when "image/jpeg", "image/jpg"
-          CrImage::JPEG.write(io, img, quality)
-        when "image/webp"
-          CrImage::WEBP.write(io, img)
+      private def self.encode_rgba(img : NativeImage::DecodedRGBA, fmt : ImageFormat, quality : Int32, webp_lossless : Bool = false) : Bytes
+        case fmt
+        when ImageFormat::Jpeg
+          NativeImage.encode_jpeg(img, quality: quality)
+        when ImageFormat::Webp
+          NativeImage.encode_webp(img, quality: quality, lossless: webp_lossless) ||
+            raise ValidationError.new("WebP encoding requires libwebp support")
         else
-          raise ValidationError.new("Unsupported encode MIME type: #{mime}")
+          NativeImage.encode_png(img)
         end
-        io.to_slice
       end
     end
   end

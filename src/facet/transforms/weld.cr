@@ -153,7 +153,7 @@ module Facet
               new_min : Array(Float64)? = nil
               new_max : Array(Float64)? = nil
               if slice_info.name == "POSITION" || (!slice_info.accessor.min.nil? && !slice_info.accessor.max.nil?)
-                new_min, new_max = compute_min_max(new_data, kept_count, slice_info.comp_type, slice_info.comp_count, slice_info.accessor.normalized == true)
+                new_min, new_max = AccessorView.compute_min_max(new_data, kept_count, slice_info.comp_type, slice_info.comp_count, slice_info.accessor.normalized == true)
               end
 
               buf_idx = doc.buffers.size
@@ -162,7 +162,7 @@ module Facet
                 buffer: buf_idx,
                 byte_offset: 0,
                 byte_length: new_data.size,
-                target: 34962
+                target: AccessorView::ARRAY_BUFFER
               )
               bv_idx = views.size - 1
 
@@ -203,7 +203,7 @@ module Facet
               buffer: idx_buf,
               byte_offset: 0,
               byte_length: idx_bytes.size,
-              target: 34963
+              target: AccessorView::ELEMENT_ARRAY_BUFFER
             )
             idx_bv = views.size - 1
 
@@ -306,57 +306,6 @@ module Facet
         end
       rescue ParseError
         nil
-      end
-
-      private def self.compute_min_max(
-        data : Bytes,
-        count : Int32,
-        comp_type : Int32,
-        comp_count : Int32,
-        normalized : Bool,
-      ) : {Array(Float64)?, Array(Float64)?}
-        return {nil, nil} if count <= 0 || comp_count <= 0
-
-        min_vals = Array(Float64).new(comp_count, Float64::INFINITY)
-        max_vals = Array(Float64).new(comp_count, -Float64::INFINITY)
-        comp_size = AccessorView.component_byte_size(comp_type)
-        elem_size = comp_size * comp_count
-
-        count.times do |i|
-          base = i * elem_size
-          comp_count.times do |comp|
-            off = base + comp * comp_size
-            v = decode_numeric(data, off, comp_type, normalized)
-            return {nil, nil} unless v.finite?
-            min_vals[comp] = v if v < min_vals[comp]
-            max_vals[comp] = v if v > max_vals[comp]
-          end
-        end
-
-        {min_vals, max_vals}
-      end
-
-      private def self.decode_numeric(bytes : Bytes, offset : Int32, comp_type : Int32, normalized : Bool) : Float64
-        case comp_type
-        when AccessorView::FLOAT
-          IO::ByteFormat::LittleEndian.decode(Float32, bytes[offset, 4]).to_f64
-        when AccessorView::UNSIGNED_BYTE
-          v = bytes[offset].to_f64
-          normalized ? (v / 255.0) : v
-        when AccessorView::BYTE
-          v = bytes[offset].to_i8!.to_f64
-          normalized ? ::Math.max(v / 127.0, -1.0) : v
-        when AccessorView::UNSIGNED_SHORT
-          v = IO::ByteFormat::LittleEndian.decode(UInt16, bytes[offset, 2]).to_f64
-          normalized ? (v / 65535.0) : v
-        when AccessorView::SHORT
-          v = IO::ByteFormat::LittleEndian.decode(Int16, bytes[offset, 2]).to_f64
-          normalized ? ::Math.max(v / 32767.0, -1.0) : v
-        when AccessorView::UNSIGNED_INT
-          IO::ByteFormat::LittleEndian.decode(UInt32, bytes[offset, 4]).to_f64
-        else
-          0.0
-        end
       end
     end
   end

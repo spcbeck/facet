@@ -94,10 +94,10 @@ private def build_four_material_atlas_glb(dir : String) : String
   File.write(bin_path, bin)
 
   gltf = {
-    asset:       {version: "2.0"},
-    scene:       0,
-    scenes:      [{nodes: [0, 1, 2, 3]}],
-    nodes:       [
+    asset:  {version: "2.0"},
+    scene:  0,
+    scenes: [{nodes: [0, 1, 2, 3]}],
+    nodes:  [
       {mesh: 0, name: "PartA"},
       {mesh: 1, name: "PartB"},
       {mesh: 2, name: "PartSolid"},
@@ -115,8 +115,8 @@ private def build_four_material_atlas_glb(dir : String) : String
       {name: "BlueTrim", pbrMetallicRoughness: {baseColorFactor: [0.2, 0.35, 0.85, 1.0], roughnessFactor: 0.4}},
       {name: "Glass", alphaMode: "BLEND", pbrMetallicRoughness: {baseColorFactor: [0.6, 0.8, 1.0, 0.35]}},
     ],
-    textures:  [{source: 0}, {source: 1}],
-    images:    [
+    textures: [{source: 0}, {source: 1}],
+    images:   [
       {bufferView: 6, mimeType: "image/png", name: "red_tex"},
       {bufferView: 7, mimeType: "image/png", name: "green_tex"},
     ],

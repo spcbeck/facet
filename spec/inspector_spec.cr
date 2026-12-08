@@ -157,4 +157,23 @@ describe Facet::Inspector do
     ov.nodes.should eq(["WingPivot"])
     ov.channel_count.should eq(1)
   end
+
+  it "matches Inspector metrics via lightweight DocumentMetrics" do
+    glb = FacetFixtures.make_sample_glb(tex_width: 64, tex_height: 32)
+    doc = Facet::Document.from_glb(glb, source_path: "sample.glb")
+    report = Facet::Inspector.inspect(doc)
+
+    summary = Facet::DocumentMetrics.summarize(doc)
+    summary.meshes.should eq(report.meshes)
+    summary.primitives.should eq(report.primitives)
+    summary.draw_calls.should eq(report.draw_calls)
+    summary.triangles.should eq(report.triangles)
+    summary.vertices.should eq(report.vertices)
+
+    bounded = Facet::DocumentMetrics.summarize(doc, compute_bounds: true)
+    bounded.bounds_min.should eq(report.bounds_min)
+    bounded.bounds_max.should eq(report.bounds_max)
+
+    Facet::DocumentMetrics.geometry_bytes(doc).should eq(report.byte_breakdown.geometry_bytes)
+  end
 end

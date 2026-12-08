@@ -197,11 +197,6 @@ module Facet
           end
         end
 
-        buffers = doc.buffers.dup
-        root_buffers = root.buffers ||= [] of Schema::Buffer
-        views = root.buffer_views ||= [] of Schema::BufferView
-        accessors = root.accessors ||= [] of Schema::Accessor
-
         joint_remaps = Array(Hash(Int32, Int32)).new(skins.size) { Hash(Int32, Int32).new }
         joints_pruned = 0
         ibms_repaired = 0
@@ -259,7 +254,7 @@ module Facet
               end
             end
             ibms_repaired += 1 if repaired_this
-            skin.inverse_bind_matrices = append_acc!(buffers, root_buffers, views, accessors, ibm_bytes, 5126, skin.joints.size, "MAT4", nil)
+            skin.inverse_bind_matrices = doc.append_accessor(ibm_bytes, AccessorView::FLOAT, skin.joints.size, "MAT4")
             mutated_any = true
           elsif options.validate_ibm? && (iv = ibm_view)
             # Check for non-finite values inside untouched IBM matrices
@@ -282,7 +277,7 @@ module Facet
                   IO::ByteFormat::LittleEndian.encode(m[c].to_f32, ibm_bytes[k * 64 + c * 4, 4])
                 end
               end
-              skin.inverse_bind_matrices = append_acc!(buffers, root_buffers, views, accessors, ibm_bytes, 5126, skin.joints.size, "MAT4", nil)
+              skin.inverse_bind_matrices = doc.append_accessor(ibm_bytes, AccessorView::FLOAT, skin.joints.size, "MAT4")
               ibms_repaired += 1
               mutated_any = true
             end
@@ -306,13 +301,12 @@ module Facet
             end
           end
 
-          rec.prim.attributes["JOINTS_0"] = append_acc!(buffers, root_buffers, views, accessors, j_bytes, 5123, cnt, "VEC4", 34962)
-          rec.prim.attributes["WEIGHTS_0"] = append_acc!(buffers, root_buffers, views, accessors, w_bytes, 5126, cnt, "VEC4", 34962)
+          rec.prim.attributes["JOINTS_0"] = doc.append_accessor(j_bytes, AccessorView::UNSIGNED_SHORT, cnt, "VEC4", target: AccessorView::ARRAY_BUFFER)
+          rec.prim.attributes["WEIGHTS_0"] = doc.append_accessor(w_bytes, AccessorView::FLOAT, cnt, "VEC4", target: AccessorView::ARRAY_BUFFER)
           mutated_any = true
         end
 
         if mutated_any
-          doc.buffers = buffers
           Prune.apply(doc)
         end
 
@@ -330,32 +324,6 @@ module Facet
           bytes_before: bytes_before,
           bytes_after: bytes_after
         )
-      end
-
-      private def self.append_acc!(
-        buffers : Array(Bytes?),
-        root_buffers : Array(Schema::Buffer),
-        views : Array(Schema::BufferView),
-        accessors : Array(Schema::Accessor),
-        bytes : Bytes,
-        comp_type : Int32,
-        count : Int32,
-        type : String,
-        target : Int32?,
-      ) : Int32
-        buf_i = buffers.size
-        buffers << bytes.as(Bytes?)
-        root_buffers << Schema::Buffer.new(byte_length: bytes.size)
-        bv_i = views.size
-        views << Schema::BufferView.new(buffer: buf_i, byte_offset: 0, byte_length: bytes.size, target: target)
-        acc_i = accessors.size
-        accessors << Schema::Accessor.new(
-          buffer_view: bv_i,
-          component_type: comp_type,
-          count: count,
-          type: type
-        )
-        acc_i
       end
     end
   end

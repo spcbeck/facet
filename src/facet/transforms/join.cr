@@ -62,7 +62,7 @@ module Facet
 
       def self.apply(doc : Document, options : JoinOptions = JoinOptions.new) : JoinReport
         root = doc.root
-        before_insp = Inspector.inspect(doc)
+        before_insp = DocumentMetrics.summarize(doc)
         bytes_before = GraphRefs.document_payload_bytes(doc)
 
         nodes = root.nodes
@@ -219,7 +219,7 @@ module Facet
 
         Prune.apply(doc)
 
-        after_insp = Inspector.inspect(doc)
+        after_insp = DocumentMetrics.summarize(doc)
         bytes_after = GraphRefs.document_payload_bytes(doc)
 
         JoinReport.new(
@@ -279,7 +279,7 @@ module Facet
           if name = node.name
             if preserve_node_set.includes?(name) ||
                preserve_prefixes.any? { |prefix| name.starts_with?(prefix) } ||
-               preserve_globs.any? { |pat| BudgetConfig.glob_match?(pat, name) }
+               preserve_globs.any? { |pat| Glob.match?(pat, name) }
               mark_subtree(nodes, idx, prot)
               mark_subtree(nodes, idx, manual_prot)
             end
@@ -336,7 +336,7 @@ module Facet
         visit_count[node_idx] += 1
 
         node = nodes[node_idx]
-        world_mat = parent_mat * node_local_matrix(node)
+        world_mat = parent_mat * node.local_matrix
 
         if !protected_nodes.includes?(node_idx) && node.weights.nil?
           if m_idx = node.mesh
@@ -378,7 +378,7 @@ module Facet
         return false if mat_idx < 0 || mat_idx >= materials.size
         name = materials[mat_idx].name
         return false unless name
-        preserve_materials.any? { |pat| name == pat || BudgetConfig.glob_match?(pat, name) }
+        preserve_materials.any? { |pat| name == pat || Glob.match?(pat, name) }
       end
 
       private def self.mesh_joinable?(
@@ -527,7 +527,7 @@ module Facet
 
           buf_idx = doc.buffers.size
           doc.buffers << out_bytes.as(Bytes?)
-          views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: out_bytes.size, target: 34962)
+          views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: out_bytes.size, target: AccessorView::ARRAY_BUFFER)
           bv_idx = views.size - 1
 
           acc_min = (attr_name == "POSITION") ? pos_min.map(&.to_f32.to_f64) : nil
@@ -593,7 +593,7 @@ module Facet
 
         idx_buf = doc.buffers.size
         doc.buffers << idx_bytes.as(Bytes?)
-        views << Schema::BufferView.new(buffer: idx_buf, byte_offset: 0, byte_length: idx_bytes.size, target: 34963)
+        views << Schema::BufferView.new(buffer: idx_buf, byte_offset: 0, byte_length: idx_bytes.size, target: AccessorView::ELEMENT_ARRAY_BUFFER)
         idx_bv = views.size - 1
 
         accessors << Schema::Accessor.new(
@@ -643,28 +643,6 @@ module Facet
           end
           removed.each { |id| joined_nodes.delete(id) }
         end
-      end
-
-      private def self.node_local_matrix(node : Schema::Node) : Math::Mat4
-        if mat = node.matrix
-          return Math::Mat4.from_array(mat) if mat.size == 16
-        end
-        t = if tr = node.translation
-              tr.size >= 3 ? Math::Vec3.new(tr[0], tr[1], tr[2]) : Math::Vec3.new
-            else
-              Math::Vec3.new
-            end
-        r = if rot = node.rotation
-              rot.size >= 4 ? Math::Quat.new(rot[0], rot[1], rot[2], rot[3]) : Math::Quat.identity
-            else
-              Math::Quat.identity
-            end
-        s = if sc = node.scale
-              sc.size >= 3 ? Math::Vec3.new(sc[0], sc[1], sc[2]) : Math::Vec3.new(1.0, 1.0, 1.0)
-            else
-              Math::Vec3.new(1.0, 1.0, 1.0)
-            end
-        Math::Mat4.from_trs(t, r, s)
       end
 
       private record AnimChannelEntry,
@@ -968,7 +946,7 @@ module Facet
         visit_count[node_idx] += 1
 
         node = nodes[node_idx]
-        world_mat = parent_mat * node_local_matrix(node)
+        world_mat = parent_mat * node.local_matrix
         parent_mats[node_idx] = parent_mat
         world_mats[node_idx] = world_mat
         scene_map[node_idx] = scene_idx

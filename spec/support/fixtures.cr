@@ -309,4 +309,37 @@ module FacetFixtures
     File.write(gltf_path, root.to_json)
     gltf_path
   end
+
+  def self.make_solid_png(
+    width : Int32,
+    height : Int32,
+    r : UInt8 = 40_u8,
+    g : UInt8 = 120_u8,
+    b : UInt8 = 220_u8,
+    a : UInt8 = 255_u8,
+  ) : Bytes
+    buf = Bytes.new(width * height * 4)
+    (width * height).times do |i|
+      off = i * 4
+      buf[off] = r
+      buf[off + 1] = g
+      buf[off + 2] = b
+      buf[off + 3] = a
+    end
+    Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf, width, height))
+  end
+
+  def self.make_pattern_png(width : Int32, height : Int32, seed : Int32 = 0) : Bytes
+    buf = Bytes.new(width * height * 4)
+    height.times do |y|
+      width.times do |x|
+        off = (y * width + x) * 4
+        buf[off] = ((x * 5 + y * 3 + seed * 17) % 256).to_u8
+        buf[off + 1] = ((x * 7 + y * 11 + seed * 29) % 256).to_u8
+        buf[off + 2] = ((x * 13 + y * 19 + seed * 43) % 256).to_u8
+        buf[off + 3] = 255_u8
+      end
+    end
+    Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf, width, height))
+  end
 end

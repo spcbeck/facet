@@ -35,6 +35,8 @@ module Facet
       getter? lossless : Bool
       getter? lossless_data : Bool
       getter ktx2_mode : String
+      getter? renormalize_normals : Bool
+      getter max_texture_size : Int32?
       getter color_max_size : Int32?
       getter normal_max_size : Int32?
       getter orm_max_size : Int32?
@@ -43,6 +45,7 @@ module Facet
       getter? quantize : Bool
       getter? compress : Bool
       getter output_dir : String?
+      getter jobs : Int32?
 
       def initialize(
         @tiers : Array(LodTierSpec) = [LodTierSpec.new(0.5), LodTierSpec.new(0.25)],
@@ -63,6 +66,8 @@ module Facet
         @lossless : Bool = false,
         @lossless_data : Bool = false,
         @ktx2_mode : String = "auto",
+        @renormalize_normals : Bool = true,
+        @max_texture_size : Int32? = nil,
         @color_max_size : Int32? = nil,
         @normal_max_size : Int32? = nil,
         @orm_max_size : Int32? = nil,
@@ -71,6 +76,7 @@ module Facet
         @quantize : Bool = false,
         @compress : Bool = false,
         @output_dir : String? = nil,
+        @jobs : Int32? = nil,
       )
       end
     end
@@ -175,6 +181,57 @@ module Facet
       end
 
       def self.generate(input_path : String, options : LodOptions = LodOptions.new) : LodReport
+        src_doc = Document.load(input_path, strict: true)
+        input_bytes = File.size(input_path).to_i64
+        ext = File.extname(input_path)
+        stem = File.basename(input_path, ext)
+        default_dir = File.dirname(input_path)
+        effective_opts = if options.output_dir
+                           options
+                         else
+                           LodOptions.new(
+                             tiers: options.tiers,
+                             error: options.error,
+                             lock_border: options.lock_border?,
+                             weld: options.weld?,
+                             join: options.join?,
+                             preserve_prefixes: options.preserve_prefixes,
+                             preserve_nodes: options.preserve_nodes,
+                             preserve_globs: options.preserve_globs,
+                             preserve_markers: options.preserve_markers,
+                             preserve_materials: options.preserve_materials,
+                             merge_identical_anims: options.merge_identical_anims?,
+                             texture_format: options.texture_format,
+                             texture_quality: options.texture_quality,
+                             texture_filter: options.texture_filter,
+                             pow2: options.pow2?,
+                             lossless: options.lossless?,
+                             lossless_data: options.lossless_data?,
+                             ktx2_mode: options.ktx2_mode,
+                             renormalize_normals: options.renormalize_normals?,
+                             max_texture_size: options.max_texture_size,
+                             color_max_size: options.color_max_size,
+                             normal_max_size: options.normal_max_size,
+                             orm_max_size: options.orm_max_size,
+                             emissive_max_size: options.emissive_max_size,
+                             tangents: options.tangents?,
+                             quantize: options.quantize?,
+                             compress: options.compress?,
+                             output_dir: default_dir,
+                             jobs: options.jobs
+                           )
+                         end
+        generate(src_doc, stem, ext, effective_opts, input_label: input_path, input_bytes: input_bytes)
+      end
+
+      def self.generate(
+        src_doc : Document,
+        stem : String,
+        ext : String,
+        options : LodOptions = LodOptions.new,
+        input_label : String? = nil,
+        input_bytes : Int64? = nil,
+      ) : LodReport
         if options.tiers.empty?
           raise ValidationError.new("At least one LOD tier must be specified")
         end
@@ -190,22 +247,19 @@ module Facet
           end
         end
 
-        src_doc = Document.load(input_path, strict: true)
-        input_bytes = File.size(input_path).to_i64
-        src_insp = Inspector.inspect(src_doc)
+        resolved_input_bytes = input_bytes || GraphRefs.document_payload_bytes(src_doc)
+        src_insp = DocumentMetrics.summarize(src_doc)
         input_triangles = src_insp.triangles
         input_draw_calls = src_insp.draw_calls
 
-        ext = File.extname(input_path)
-        stem = File.basename(input_path, ext)
-        dest_dir = options.output_dir || File.dirname(input_path)
+        dest_dir = options.output_dir || (src_doc.base_dir || ".")
         FileUtils.mkdir_p(dest_dir) unless Dir.exists?(dest_dir)
 
         tier_results = [] of LodTierResult
 
         options.tiers.each_with_index do |spec, idx|
           tier_num = idx + 1
-          doc = Document.load(input_path, strict: true)
+          doc = src_doc.deep_clone
 
           if options.join?
             Join.apply(
@@ -235,7 +289,13 @@ module Facet
             Tangents.apply(doc)
           end
 
-          need_resize = !spec.max_texture_size.nil? ||
+          tier_max_tex = if spec_cap = spec.max_texture_size
+                           (def_cap = options.max_texture_size) ? {spec_cap, def_cap}.min : spec_cap
+                         else
+                           options.max_texture_size
+                         end
+
+          need_resize = !tier_max_tex.nil? ||
                         !options.texture_format.nil? ||
                         options.pow2? ||
                         !options.color_max_size.nil? ||
@@ -246,7 +306,7 @@ module Facet
             Resize.apply(
               doc,
               ResizeOptions.new(
-                max_size: spec.max_texture_size,
+                max_size: tier_max_tex,
                 format: options.texture_format,
                 quality: options.texture_quality,
                 filter: options.texture_filter,
@@ -254,10 +314,12 @@ module Facet
                 lossless: options.lossless?,
                 lossless_data: options.lossless_data?,
                 ktx2_mode: options.ktx2_mode,
+                renormalize_normals: options.renormalize_normals?,
                 color_max_size: options.color_max_size,
                 normal_max_size: options.normal_max_size,
                 orm_max_size: options.orm_max_size,
-                emissive_max_size: options.emissive_max_size
+                emissive_max_size: options.emissive_max_size,
+                jobs: options.jobs
               )
             )
           end
@@ -273,26 +335,26 @@ module Facet
           suffix = spec.suffix || "_lod#{tier_num}"
           out_path = File.join(dest_dir, "#{stem}#{suffix}#{ext}")
           out_bytes = Packer.save_document(doc, out_path)
-          after_insp = Inspector.inspect(doc)
+          after_insp = DocumentMetrics.summarize(doc)
 
           tier_results << LodTierResult.new(
             tier: tier_num,
             ratio: spec.ratio,
-            max_texture_size: spec.max_texture_size,
+            max_texture_size: tier_max_tex,
             output: out_path,
             triangles_before: input_triangles,
             triangles_after: after_insp.triangles,
             draw_calls_before: input_draw_calls,
             draw_calls_after: after_insp.draw_calls,
-            bytes_before: input_bytes,
+            bytes_before: resolved_input_bytes,
             bytes_after: out_bytes,
             max_error: simp.max_error
           )
         end
 
         LodReport.new(
-          input: input_path,
-          input_bytes: input_bytes,
+          input: input_label || src_doc.source_path || "#{stem}#{ext}",
+          input_bytes: resolved_input_bytes,
           input_triangles: input_triangles,
           tiers: tier_results
         )

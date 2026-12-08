@@ -47,4 +47,21 @@ describe Facet::Math do
     tbox.min.should eq(Facet::Math::Vec3.new(5.0, -1.0, 2.0))
     tbox.max.should eq(Facet::Math::Vec3.new(7.0, 3.0, 8.0))
   end
+
+  it "computes Schema::Node#local_matrix from explicit matrix and from TRS" do
+    explicit = Array(Float64).new(16, 0.0)
+    explicit[0] = 2.0; explicit[5] = 3.0; explicit[10] = 4.0; explicit[15] = 1.0
+    explicit[12] = 7.0; explicit[13] = 8.0; explicit[14] = 9.0
+    node_mat = Facet::Schema::Node.new(matrix: explicit)
+    p1 = node_mat.local_matrix.transform_point(Facet::Math::Vec3.new(1.0, 1.0, 1.0))
+    p1.x.should be_close(9.0, 1e-9)
+    p1.y.should be_close(11.0, 1e-9)
+    p1.z.should be_close(13.0, 1e-9)
+
+    node_trs = Facet::Schema::Node.new(translation: [1.0, 2.0, 3.0], scale: [2.0, 2.0, 2.0])
+    p2 = node_trs.local_matrix.transform_point(Facet::Math::Vec3.new(1.0, 1.0, 1.0))
+    p2.x.should be_close(3.0, 1e-9)
+    p2.y.should be_close(4.0, 1e-9)
+    p2.z.should be_close(5.0, 1e-9)
+  end
 end

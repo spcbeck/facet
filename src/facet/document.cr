@@ -30,16 +30,146 @@ module Facet
       @buffers = value
     end
 
+    def append_buffer(bytes : Bytes) : Int32
+      buf_idx = @buffers.size
+      @buffers << bytes.as(Bytes?)
+      root_buffers = @root.buffers ||= [] of Schema::Buffer
+      root_buffers << Schema::Buffer.new(byte_length: bytes.size)
+      buf_idx
+    end
+
+    def append_buffer_view(bytes : Bytes, target : Int32? = nil, byte_stride : Int32? = nil) : Int32
+      buf_idx = append_buffer(bytes)
+      views = @root.buffer_views ||= [] of Schema::BufferView
+      bv_idx = views.size
+      views << Schema::BufferView.new(
+        buffer: buf_idx,
+        byte_offset: 0,
+        byte_length: bytes.size,
+        byte_stride: byte_stride,
+        target: target
+      )
+      bv_idx
+    end
+
+    def append_accessor(
+      bytes : Bytes,
+      component_type : Int32,
+      count : Int32,
+      type : String,
+      *,
+      target : Int32? = nil,
+      normalized : Bool? = nil,
+      min : Array(Float64)? = nil,
+      max : Array(Float64)? = nil,
+    ) : Int32
+      bv_idx = append_buffer_view(bytes, target: target)
+      accessors = @root.accessors ||= [] of Schema::Accessor
+      acc_idx = accessors.size
+      accessors << Schema::Accessor.new(
+        buffer_view: bv_idx,
+        component_type: component_type,
+        count: count,
+        type: type,
+        normalized: normalized,
+        min: min,
+        max: max
+      )
+      acc_idx
+    end
+
+    def deep_clone : Document
+      cloned_root = Schema::Root.from_json(@root.to_json)
+      cloned_buffers = @buffers.map { |b| b ? b.dup : nil }
+      Document.new(
+        root: cloned_root,
+        buffers: cloned_buffers,
+        source_path: @source_path,
+        base_dir: @base_dir,
+        format: @format,
+        file_size: @file_size,
+        json_byte_length: @json_byte_length,
+        missing_resources: @missing_resources.dup
+      )
+    end
+
+    def self.external_dependencies(path : String) : Array(String)
+      unless File.exists?(path)
+        raise IOError.new("File not found: #{path}")
+      end
+      if File.directory?(path)
+        raise IOError.new("Path is a directory: #{path}")
+      end
+
+      json_str = read_gltf_json_header_only(path)
+      root_any = begin
+        JSON.parse(json_str)
+      rescue ex : JSON::ParseException
+        raise ParseError.new("Invalid glTF JSON in '#{path}': #{ex.message}")
+      end
+
+      base_dir = File.dirname(path)
+      deps = Set(String).new
+
+      ["buffers", "images"].each do |section|
+        entries = root_any[section]?.try(&.as_a?)
+        next unless entries
+        entries.each do |entry|
+          uri = entry["uri"]?.try(&.as_s?)
+          next unless uri && !uri.empty?
+          next if data_uri?(uri)
+          resolved = File.expand_path(resolve_uri_path(base_dir, uri))
+          deps << resolved
+        end
+      end
+
+      deps.to_a.sort!
+    end
+
+    private def self.read_gltf_json_header_only(path : String) : String
+      File.open(path, "rb") do |file|
+        hdr = Bytes.new(12)
+        unless file.read_fully?(hdr)
+          file.rewind
+          return file.gets_to_end
+        end
+
+        unless GLB.glb?(hdr)
+          file.rewind
+          return file.gets_to_end
+        end
+
+        version = IO::ByteFormat::LittleEndian.decode(UInt32, hdr[4, 4])
+        raise ParseError.new("Unsupported GLB version: #{version} (expected 2)") unless version == GLB::VERSION
+
+        total_length = IO::ByteFormat::LittleEndian.decode(UInt32, hdr[8, 4])
+        raise ParseError.new("Invalid GLB length: #{total_length} (< 12)") if total_length < 12_u32
+        file_size = File.size(path).to_i64
+        if total_length.to_i64 > file_size
+          raise ParseError.new("Truncated GLB: header declares #{total_length} bytes, only #{file_size} available")
+        end
+
+        chunk_hdr = Bytes.new(8)
+        raise ParseError.new("Invalid GLB: missing JSON chunk") unless file.read_fully?(chunk_hdr)
+        j_len = IO::ByteFormat::LittleEndian.decode(UInt32, chunk_hdr[0, 4])
+        j_type = IO::ByteFormat::LittleEndian.decode(UInt32, chunk_hdr[4, 4])
+        raise ParseError.new("Invalid GLB: first chunk must be JSON, got 0x#{j_type.to_s(16)}") unless j_type == GLB::CHUNK_JSON
+        if j_len.to_i64 > total_length.to_i64 - 20_i64
+          raise ParseError.new("Truncated GLB JSON chunk: declares #{j_len} bytes")
+        end
+
+        json_bytes = Bytes.new(j_len)
+        raise ParseError.new("Truncated GLB while reading JSON chunk") unless file.read_fully?(json_bytes)
+        String.new(json_bytes)
+      end
+    end
+
     def self.meshopt_fallback_buffer?(buf : Schema::Buffer) : Bool
-      ext = buf.extensions
-      return false unless ext
-      meshopt = ext["EXT_meshopt_compression"]?.try(&.as_h?)
-      return false unless meshopt
-      meshopt["fallback"]?.try(&.as_bool?) == true
+      Schema::Extensions.meshopt_fallback_buffer?(buf)
     end
 
     def self.raw_meshopt_view_bytes(doc : Document, bv : Schema::BufferView) : Bytes?
-      ext = bv.extensions.try(&.["EXT_meshopt_compression"]?.try(&.as_h?))
+      ext = bv.extensions.try(&.[Schema::Extensions::EXT_MESHOPT]?.try(&.as_h?))
       return nil unless ext
       src_buf_idx = ext["buffer"]?.try(&.as_i64?.try(&.to_i32))
       src_off = ext["byteOffset"]?.try(&.as_i64?.try(&.to_i32)) || 0
@@ -147,7 +277,7 @@ module Facet
       return if index < 0 || index >= views.size
 
       bv = views[index]
-      if bv.extensions.try(&.has_key?("EXT_meshopt_compression"))
+      if Schema::Extensions.meshopt_view?(bv)
         buf = buffer_bytes(bv.buffer)
         if buf.nil?
           if cached = @decoded_meshopt_views[index]?
@@ -171,19 +301,16 @@ module Facet
     end
 
     private def decode_meshopt_buffer_view(bv : Schema::BufferView, index : Int32) : Bytes?
-      ext = bv.extensions.try(&.["EXT_meshopt_compression"]?.try(&.as_h?))
-      return nil unless ext
+      m = Schema::Extensions::MeshoptCompression.from_view(bv)
+      return nil unless m
 
-      src_buf_idx = ext["buffer"]?.try(&.as_i64?.try(&.to_i32))
-      src_off = ext["byteOffset"]?.try(&.as_i64?.try(&.to_i32)) || 0
-      src_len = ext["byteLength"]?.try(&.as_i64?.try(&.to_i32))
-      stride = ext["byteStride"]?.try(&.as_i64?.try(&.to_i32))
-      count = ext["count"]?.try(&.as_i64?.try(&.to_i32))
-      mode = ext["mode"]?.try(&.as_s?)
-      filter = ext["filter"]?.try(&.as_s?) || "NONE"
-
-      return nil unless src_buf_idx && src_len && stride && count && mode
-      return nil if src_off < 0 || src_len < 0 || stride <= 0 || count < 0
+      src_buf_idx = m.buffer
+      src_off = m.byte_offset
+      src_len = m.byte_length
+      stride = m.byte_stride
+      count = m.count
+      mode = m.mode
+      filter = m.filter || "NONE"
 
       src_buf = buffer_bytes(src_buf_idx)
       return nil unless src_buf

@@ -57,7 +57,7 @@ module Facet
 
         root = doc.root
         bytes_before = GraphRefs.document_payload_bytes(doc)
-        before_insp = Inspector.inspect(doc)
+        before_insp = DocumentMetrics.summarize(doc)
 
         if options.weld?
           Weld.apply(doc)
@@ -227,12 +227,12 @@ module Facet
               new_min : Array(Float64)? = nil
               new_max : Array(Float64)? = nil
               if attr_name == "POSITION" || (!acc.min.nil? && !acc.max.nil?)
-                new_min, new_max = compute_min_max(dst_packed, unique_verts, acc.component_type, comp_count, acc.normalized == true)
+                new_min, new_max = AccessorView.compute_min_max(dst_packed, unique_verts, acc.component_type, comp_count, acc.normalized == true)
               end
 
               buf_idx = doc.buffers.size
               doc.buffers << dst_packed.as(Bytes?)
-              views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: dst_packed.size, target: 34962)
+              views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: dst_packed.size, target: AccessorView::ARRAY_BUFFER)
               accessors << Schema::Accessor.new(
                 buffer_view: views.size - 1,
                 byte_offset: 0,
@@ -273,7 +273,7 @@ module Facet
 
             idx_buf = doc.buffers.size
             doc.buffers << idx_bytes.as(Bytes?)
-            views << Schema::BufferView.new(buffer: idx_buf, byte_offset: 0, byte_length: idx_bytes.size, target: 34963)
+            views << Schema::BufferView.new(buffer: idx_buf, byte_offset: 0, byte_length: idx_bytes.size, target: AccessorView::ELEMENT_ARRAY_BUFFER)
             accessors << Schema::Accessor.new(
               buffer_view: views.size - 1,
               byte_offset: 0,
@@ -289,7 +289,7 @@ module Facet
         if mutated
           Prune.apply(doc)
         end
-        after_insp = Inspector.inspect(doc)
+        after_insp = DocumentMetrics.summarize(doc)
         bytes_after = GraphRefs.document_payload_bytes(doc)
 
         SimplifyReport.new(
@@ -303,56 +303,6 @@ module Facet
           bytes_before: bytes_before,
           bytes_after: bytes_after
         )
-      end
-
-      private def self.compute_min_max(
-        data : Bytes,
-        count : Int32,
-        comp_type : Int32,
-        comp_count : Int32,
-        normalized : Bool,
-      ) : {Array(Float64)?, Array(Float64)?}
-        return {nil, nil} if count <= 0 || comp_count <= 0
-
-        min_vals = Array(Float64).new(comp_count, Float64::INFINITY)
-        max_vals = Array(Float64).new(comp_count, -Float64::INFINITY)
-        comp_size = AccessorView.component_byte_size(comp_type)
-        elem_size = comp_size * comp_count
-
-        count.times do |i|
-          base = i * elem_size
-          comp_count.times do |comp|
-            v = decode_numeric(data, base + comp * comp_size, comp_type, normalized)
-            return {nil, nil} unless v.finite?
-            min_vals[comp] = v if v < min_vals[comp]
-            max_vals[comp] = v if v > max_vals[comp]
-          end
-        end
-
-        {min_vals, max_vals}
-      end
-
-      private def self.decode_numeric(bytes : Bytes, offset : Int32, comp_type : Int32, normalized : Bool) : Float64
-        case comp_type
-        when AccessorView::FLOAT
-          IO::ByteFormat::LittleEndian.decode(Float32, bytes[offset, 4]).to_f64
-        when AccessorView::UNSIGNED_BYTE
-          v = bytes[offset].to_f64
-          normalized ? (v / 255.0) : v
-        when AccessorView::BYTE
-          v = bytes[offset].to_i8!.to_f64
-          normalized ? ::Math.max(v / 127.0, -1.0) : v
-        when AccessorView::UNSIGNED_SHORT
-          v = IO::ByteFormat::LittleEndian.decode(UInt16, bytes[offset, 2]).to_f64
-          normalized ? (v / 65535.0) : v
-        when AccessorView::SHORT
-          v = IO::ByteFormat::LittleEndian.decode(Int16, bytes[offset, 2]).to_f64
-          normalized ? ::Math.max(v / 32767.0, -1.0) : v
-        when AccessorView::UNSIGNED_INT
-          IO::ByteFormat::LittleEndian.decode(UInt32, bytes[offset, 4]).to_f64
-        else
-          0.0
-        end
       end
     end
   end

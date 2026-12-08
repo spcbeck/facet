@@ -29,22 +29,14 @@ module Facet
     def self.encode_ktx2(
       img : NativeImage::DecodedRGBA,
       *,
-      mode : String = "auto",
+      mode : Ktx2Mode | String = Ktx2Mode::Auto,
       is_data : Bool = false,
       quality : Int32 = 85,
       gen_mips : Bool = true,
       threads : Int32 = 4,
     ) : Bytes
-      norm_mode = mode.downcase
-      unless VALID_MODES.includes?(norm_mode)
-        raise ValidationError.new("Unsupported KTX2 mode '#{mode}' (expected auto, uastc, or etc1s)")
-      end
-
-      is_uastc = case norm_mode
-                 when "uastc" then true
-                 when "etc1s" then false
-                 else              is_data
-                 end
+      parsed_mode = mode.is_a?(Ktx2Mode) ? mode : Ktx2Mode.parse(mode)
+      is_uastc = parsed_mode.uastc?(is_data)
       is_srgb = !is_data
 
       out_len = LibC::SizeT.new(0)
@@ -59,7 +51,10 @@ module Facet
         threads.clamp(1, 64).to_i32,
         pointerof(out_len)
       )
-      raise ParseError.new("Failed to encode KTX2 image (#{img.width}x#{img.height})") if ptr.null? || out_len == 0
+      if ptr.null? || out_len == 0
+        LibBasisu.facet_basisu_free(ptr.as(Void*)) unless ptr.null?
+        raise ParseError.new("Failed to encode KTX2 image (#{img.width}x#{img.height})")
+      end
 
       begin
         byte_len = out_len.to_i64

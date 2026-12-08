@@ -1,10 +1,7 @@
 require "./spec_helper"
 
 private def make_real_png(width : Int32, height : Int32) : Bytes
-  img = CrImage.rgba(width, height, CrImage::Color.rgb(40, 120, 220))
-  io = IO::Memory.new
-  CrImage::PNG.write(io, img)
-  io.to_slice
+  FacetFixtures.make_solid_png(width, height)
 end
 
 describe Facet::Transforms do
@@ -169,7 +166,7 @@ describe Facet::Transforms do
     nmax[1].should be_close(4.0, 1e-6)
   end
 
-  it "resizes and converts embedded PNG textures via CrImage including WebP extension" do
+  it "resizes and converts embedded PNG textures via NativeImage including WebP extension" do
     png_bytes = make_real_png(64, 32)
     root = Facet::Schema::Root.new(
       scene: 0,
@@ -282,12 +279,8 @@ describe Facet::Transforms do
       out_webp = File.join(dir, "orm.webp")
 
       # Write 8x8 AO (val=100) and 4x4 Roughness (val=180); Metallic omitted -> default 40
-      ao_img = CrImage.gray(8, 8)
-      8.times { |y| 8.times { |x| ao_img[x, y] = CrImage::Color::Gray.new(100_u8) } }
-      CrImage::PNG.write(ao_path, ao_img)
-
-      rough_img = CrImage.rgba(4, 4, CrImage::Color.rgb(180, 180, 180))
-      CrImage::PNG.write(rough_path, rough_img)
+      File.write(ao_path, FacetFixtures.make_solid_png(8, 8, 100_u8, 100_u8, 100_u8))
+      File.write(rough_path, FacetFixtures.make_solid_png(4, 4, 180_u8, 180_u8, 180_u8))
 
       rep = Facet::Transforms::OrmPack.pack(
         out_png,
@@ -302,12 +295,12 @@ describe Facet::Transforms do
       rep.height.should eq(8)
       rep.mime_type.should eq("image/png")
 
-      decoded = CrImage::PNG.read(out_png)
-      r, g, b, a = decoded.at(4, 4).rgba
-      (r >> 8).should eq(100)
-      (g >> 8).should be_close(180, 2)
-      (b >> 8).should eq(40)
-      (a >> 8).should eq(255)
+      decoded = Facet::NativeImage.decode_rgba(File.read(out_png).to_slice).not_nil!
+      off = (4 * decoded.width + 4) * 4
+      decoded.pixels[off].should eq(100_u8)
+      decoded.pixels[off + 1].should be_close(180_u8, 2)
+      decoded.pixels[off + 2].should eq(40_u8)
+      decoded.pixels[off + 3].should eq(255_u8)
 
       rep_w = Facet::Transforms::OrmPack.pack(
         out_webp,

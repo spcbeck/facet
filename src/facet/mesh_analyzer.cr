@@ -258,13 +258,13 @@ module Facet
           textured: b.textured,
           texture_size: b.tex_size,
           triangles: b.triangles,
-          coverage_fraction: round_n(cov_frac, 4),
-          overlap_fraction: round_n(ov_frac, 4),
-          max_tri_uv_area: round_n(b.max_tri_uv_area, 6),
-          texel_density_min: round_n(td_min, 2),
-          texel_density_median: round_n(td_med, 2),
-          texel_density_max: round_n(td_max, 2),
-          texel_density_mean: round_n(td_mean, 2)
+          coverage_fraction: Format.round(cov_frac, 4),
+          overlap_fraction: Format.round(ov_frac, 4),
+          max_tri_uv_area: Format.round(b.max_tri_uv_area, 6),
+          texel_density_min: Format.round(td_min, 2),
+          texel_density_median: Format.round(td_med, 2),
+          texel_density_max: Format.round(td_max, 2),
+          texel_density_mean: Format.round(td_mean, 2)
         )
       end
 
@@ -289,16 +289,16 @@ module Facet
       acmr = total_acmr_tris > 0 ? (total_cache_misses.to_f64 / total_acmr_tris.to_f64) : 0.0
 
       MeshMetrics.new(
-        uv_coverage_fraction: round_n(uv_cov, 4),
-        max_uv_overlap_fraction: round_n(max_ov, 4),
-        max_tri_uv_area: round_n(max_area, 6),
-        texel_density_min: round_n(g_min, 2),
-        texel_density_median: round_n(g_med, 2),
-        texel_density_max: round_n(g_max, 2),
-        texel_density_mean: round_n(g_mean, 2),
+        uv_coverage_fraction: Format.round(uv_cov, 4),
+        max_uv_overlap_fraction: Format.round(max_ov, 4),
+        max_tri_uv_area: Format.round(max_area, 6),
+        texel_density_min: Format.round(g_min, 2),
+        texel_density_median: Format.round(g_med, 2),
+        texel_density_max: Format.round(g_max, 2),
+        texel_density_mean: Format.round(g_mean, 2),
         non_manifold_edges: non_manifold_edges,
         boundary_edges: boundary_edges,
-        acmr_16: round_n(acmr, 3),
+        acmr_16: Format.round(acmr, 3),
         materials: mat_metrics
       )
     end
@@ -441,10 +441,10 @@ module Facet
         width: size,
         height: size,
         triangles: total_tris,
-        coverage_fraction: round_n(cov_frac, 4),
-        overlap_fraction: round_n(ov_frac, 4),
-        max_tri_uv_area: round_n(max_tri_uv_area, 6),
-        texel_density_median: round_n(td_med, 2),
+        coverage_fraction: Format.round(cov_frac, 4),
+        overlap_fraction: Format.round(ov_frac, 4),
+        max_tri_uv_area: Format.round(max_tri_uv_area, 6),
+        texel_density_median: Format.round(td_med, 2),
         bytes: encoded.size.to_i64
       )
     end
@@ -815,7 +815,7 @@ module Facet
 
       stack << node_idx
       node = nodes[node_idx]
-      world_mat = parent_mat * node_local_matrix(node)
+      world_mat = parent_mat * node.local_matrix
 
       if m_idx = node.mesh
         if m_idx >= 0 && m_idx < result.size
@@ -862,7 +862,7 @@ module Facet
 
       stack << node_idx
       node = nodes[node_idx]
-      world_mat = parent_mat * node_local_matrix(node)
+      world_mat = parent_mat * node.local_matrix
 
       if m_idx = node.mesh
         if m_idx >= 0 && m_idx < result.size && result[m_idx].nil?
@@ -874,37 +874,6 @@ module Facet
         children.each { |child| walk_mesh_mats(nodes, child, world_mat, stack, result) }
       end
       stack.delete(node_idx)
-    end
-
-    private def self.node_local_matrix(node : Schema::Node) : Math::Mat4
-      if mat = node.matrix
-        if mat.size == 16
-          return Math::Mat4.from_array(mat)
-        end
-      end
-
-      t = if tr = node.translation
-            tr.size >= 3 ? Math::Vec3.new(tr[0], tr[1], tr[2]) : Math::Vec3.new
-          else
-            Math::Vec3.new
-          end
-      r = if rot = node.rotation
-            rot.size >= 4 ? Math::Quat.new(rot[0], rot[1], rot[2], rot[3]) : Math::Quat.identity
-          else
-            Math::Quat.identity
-          end
-      s = if sc = node.scale
-            sc.size >= 3 ? Math::Vec3.new(sc[0], sc[1], sc[2]) : Math::Vec3.new(1.0, 1.0, 1.0)
-          else
-            Math::Vec3.new(1.0, 1.0, 1.0)
-          end
-      Math::Mat4.from_trs(t, r, s)
-    end
-
-    private def self.round_n(val : Float64, digits : Int32) : Float64
-      return 0.0 unless val.finite?
-      scale = 10.0 ** digits
-      (val * scale).round / scale
     end
   end
 end

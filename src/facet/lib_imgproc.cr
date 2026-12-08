@@ -1,7 +1,7 @@
 module Facet
-  {% if flag?(:darwin) %}
-    @[Link(ldflags: "#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a")]
-    @[Link("webp")]
+  {% if file_exists?("#{__DIR__}/../../ext/imgproc/libwebp.ldflags") %}
+    {% webp_flags = read_file("#{__DIR__}/../../ext/imgproc/libwebp.ldflags").strip %}
+    @[Link(ldflags: {{ ("#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a " + webp_flags).strip }})]
   {% else %}
     @[Link(ldflags: "#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a")]
     @[Link("webp")]
@@ -36,53 +36,42 @@ module Facet
       h = 0_i32
       ptr = LibImgproc.facet_img_decode_rgba(bytes.to_unsafe, bytes.size.to_i32, pointerof(w), pointerof(h))
       return nil if ptr.null? || w <= 0 || h <= 0
-      begin
-        byte_len = w.to_i64 * h.to_i64 * 4_i64
-        out_bytes = Bytes.new(byte_len)
-        out_bytes.copy_from(ptr, byte_len.to_i32)
-        DecodedRGBA.new(out_bytes, w, h)
-      ensure
-        LibImgproc.facet_img_free(ptr.as(Void*))
-      end
+      byte_len = w.to_i64 * h.to_i64 * 4_i64
+      DecodedRGBA.new(copy_and_free(ptr, byte_len), w, h)
     end
 
-    def self.resize_rgba(src : DecodedRGBA, target_w : Int32, target_h : Int32, filter : String = "lanczos") : DecodedRGBA
-      filter_id = case filter.downcase
-                  when "bilinear" then 1_i32
-                  when "bicubic"  then 2_i32
-                  when "nearest"  then 3_i32
-                  else                 0_i32
-                  end
+    def self.resize_rgba(src : DecodedRGBA, target_w : Int32, target_h : Int32, filter : ResizeFilter | String = ResizeFilter::Lanczos) : DecodedRGBA
+      rf = filter.is_a?(ResizeFilter) ? filter : ResizeFilter.parse_or_default(filter)
       ptr = LibImgproc.facet_img_resize_rgba(
         src.pixels.to_unsafe,
         src.width.to_i32,
         src.height.to_i32,
         target_w.to_i32,
         target_h.to_i32,
-        filter_id
+        rf.filter_id
       )
       raise ParseError.new("Failed to resize RGBA image from #{src.width}x#{src.height} to #{target_w}x#{target_h}") if ptr.null?
-      begin
-        byte_len = target_w.to_i64 * target_h.to_i64 * 4_i64
-        out_bytes = Bytes.new(byte_len)
-        out_bytes.copy_from(ptr, byte_len.to_i32)
-        DecodedRGBA.new(out_bytes, target_w, target_h)
-      ensure
-        LibImgproc.facet_img_free(ptr.as(Void*))
-      end
+      byte_len = target_w.to_i64 * target_h.to_i64 * 4_i64
+      DecodedRGBA.new(copy_and_free(ptr, byte_len), target_w, target_h)
     end
 
     def self.encode_png(img : DecodedRGBA) : Bytes
       out_len = LibC::SizeT.new(0)
       ptr = LibImgproc.facet_img_encode_png(img.pixels.to_unsafe, img.width.to_i32, img.height.to_i32, pointerof(out_len))
-      raise ParseError.new("Failed to encode PNG image (#{img.width}x#{img.height})") if ptr.null? || out_len == 0
+      if ptr.null? || out_len == 0
+        LibImgproc.facet_img_free(ptr.as(Void*)) unless ptr.null?
+        raise ParseError.new("Failed to encode PNG image (#{img.width}x#{img.height})")
+      end
       copy_and_free(ptr, out_len.to_i64)
     end
 
     def self.encode_jpeg(img : DecodedRGBA, quality : Int32 = 85) : Bytes
       out_len = LibC::SizeT.new(0)
       ptr = LibImgproc.facet_img_encode_jpeg(img.pixels.to_unsafe, img.width.to_i32, img.height.to_i32, quality.to_i32, pointerof(out_len))
-      raise ParseError.new("Failed to encode JPEG image (#{img.width}x#{img.height})") if ptr.null? || out_len == 0
+      if ptr.null? || out_len == 0
+        LibImgproc.facet_img_free(ptr.as(Void*)) unless ptr.null?
+        raise ParseError.new("Failed to encode JPEG image (#{img.width}x#{img.height})")
+      end
       copy_and_free(ptr, out_len.to_i64)
     end
 
@@ -97,7 +86,10 @@ module Facet
         lossless ? 1_i32 : 0_i32,
         pointerof(out_len)
       )
-      return nil if ptr.null? || out_len == 0
+      if ptr.null? || out_len == 0
+        LibImgproc.facet_img_free(ptr.as(Void*)) unless ptr.null?
+        return nil
+      end
       copy_and_free(ptr, out_len.to_i64)
     end
 

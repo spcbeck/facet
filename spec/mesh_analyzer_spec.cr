@@ -47,11 +47,11 @@ private def write_test_glb(
   zs = positions.map(&.[2])
 
   gltf = {
-    asset:       {version: "2.0"},
-    scene:       0,
-    scenes:      [{nodes: [0]}],
-    nodes:       [{mesh: 0, name: "RootMesh"}],
-    meshes:      [{
+    asset:  {version: "2.0"},
+    scene:  0,
+    scenes: [{nodes: [0]}],
+    nodes:  [{mesh: 0, name: "RootMesh"}],
+    meshes: [{
       name:       "Mesh0",
       primitives: [{
         attributes: {POSITION: 0, TEXCOORD_0: 1},
@@ -96,7 +96,6 @@ private def write_test_glb(
     buffers: [{byteLength: bin.size}],
   }.to_json
 
-  json_bytes = gltf.to_slice
   bin_path = File.join(dir, "#{name}.bin")
   gltf_path = File.join(dir, "#{name}.gltf")
   glb_path = File.join(dir, "#{name}.glb")

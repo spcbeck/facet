@@ -9,3 +9,4 @@ bench/.work/
 bench/results.json
 ext/**/*.o
 ext/**/*.a
+ext/imgproc/libwebp.ldflags

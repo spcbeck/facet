@@ -38,7 +38,7 @@ module Facet
 
     module Normalize
       def self.apply(doc : Document, options : NormalizeOptions = NormalizeOptions.new) : NormalizeReport
-        before = Inspector.inspect(doc)
+        before = DocumentMetrics.summarize(doc, compute_bounds: true)
         bmin = before.bounds_min
         bmax = before.bounds_max
 
@@ -83,7 +83,7 @@ module Facet
 
         wrap_scene_roots(doc.root, translation, scale_vec)
 
-        after = Inspector.inspect(doc)
+        after = DocumentMetrics.summarize(doc, compute_bounds: true)
         NormalizeReport.new(
           original_min: bmin,
           original_max: bmax,

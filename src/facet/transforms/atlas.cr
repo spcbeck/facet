@@ -185,7 +185,7 @@ module Facet
         validate_options!(options)
 
         root = doc.root
-        before_insp = Inspector.inspect(doc)
+        before_insp = DocumentMetrics.summarize(doc)
         bytes_before = GraphRefs.document_payload_bytes(doc)
 
         materials = root.materials || [] of Schema::Material
@@ -258,14 +258,23 @@ module Facet
         base_buf = Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64)
         fill_solid_rgba(base_buf, atlas_w, atlas_h, 255_u8, 255_u8, 255_u8, 255_u8)
 
-        nrm_buf = has_normal ? Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64) : nil
-        fill_solid_rgba(nrm_buf.not_nil!, atlas_w, atlas_h, 128_u8, 128_u8, 255_u8, 255_u8) if nrm_buf
+        nrm_buf = if has_normal
+                    buf = Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64)
+                    fill_solid_rgba(buf, atlas_w, atlas_h, 128_u8, 128_u8, 255_u8, 255_u8)
+                    buf
+                  end
 
-        orm_buf = has_orm ? Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64) : nil
-        fill_solid_rgba(orm_buf.not_nil!, atlas_w, atlas_h, 255_u8, 255_u8, 0_u8, 255_u8) if orm_buf
+        orm_buf = if has_orm
+                    buf = Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64)
+                    fill_solid_rgba(buf, atlas_w, atlas_h, 255_u8, 255_u8, 0_u8, 255_u8)
+                    buf
+                  end
 
-        emi_buf = has_emissive ? Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64) : nil
-        fill_solid_rgba(emi_buf.not_nil!, atlas_w, atlas_h, 0_u8, 0_u8, 0_u8, 255_u8) if emi_buf
+        emi_buf = if has_emissive
+                    buf = Bytes.new(atlas_w.to_i64 * atlas_h.to_i64 * 4_i64)
+                    fill_solid_rgba(buf, atlas_w, atlas_h, 0_u8, 0_u8, 0_u8, 255_u8)
+                    buf
+                  end
 
         tiles.each do |tile|
           tw = tile.pack_w
@@ -324,12 +333,10 @@ module Facet
           images << Schema::Image.new(name: name, mime_type: target_mime, buffer_view: bv_idx)
           tex_idx = tex_list.size
           if target_mime == "image/webp"
-            used = root.extensions_used ||= [] of String
-            used << "EXT_texture_webp" unless used.includes?("EXT_texture_webp")
-            tex_list << Schema::Texture.new(
-              name: name,
-              extensions: {"EXT_texture_webp" => JSON::Any.new({"source" => JSON::Any.new(img_idx.to_i64)})}
-            )
+            Schema::Extensions.ensure_extension_used!(root, Schema::Extensions::EXT_TEXTURE_WEBP)
+            tex = Schema::Texture.new(name: name)
+            Schema::Extensions.set_texture_mime_extension!(tex, img_idx, target_mime)
+            tex_list << tex
           else
             tex_list << Schema::Texture.new(name: name, source: img_idx)
           end
@@ -407,11 +414,11 @@ module Facet
             buffers << uv_bytes.as(Bytes?)
             root_buffers << Schema::Buffer.new(byte_length: uv_bytes.size)
             bv_idx = views.size
-            views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: uv_bytes.size, target: 34962)
+            views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: uv_bytes.size, target: AccessorView::ARRAY_BUFFER)
             new_acc_idx = accessors.size
             accessors << Schema::Accessor.new(
               buffer_view: bv_idx,
-              component_type: 5126,
+              component_type: AccessorView::FLOAT,
               count: cnt,
               type: "VEC2",
               min: [min_u, min_v],
@@ -427,7 +434,7 @@ module Facet
         Prune.apply(doc)
         Join.apply(doc) if options.join?
 
-        after_insp = Inspector.inspect(doc)
+        after_insp = DocumentMetrics.summarize(doc)
         bytes_after = GraphRefs.document_payload_bytes(doc)
 
         AtlasReport.new(
@@ -446,9 +453,7 @@ module Facet
       private def self.validate_options!(options : AtlasOptions) : Nil
         raise ValidationError.new("--max-size must be >= 64 (got #{options.max_size})") if options.max_size < 64
         raise ValidationError.new("--padding must be >= 0 (got #{options.padding})") if options.padding < 0
-        unless {"png", "webp", "jpeg", "jpg"}.includes?(options.format.downcase)
-          raise ValidationError.new("Unsupported atlas image format '#{options.format}' (expected png, webp, or jpeg)")
-        end
+        ImageFormat.parse(options.format, allow_ktx2: false)
         if options.quality < 1 || options.quality > 100
           raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
         end
@@ -518,8 +523,7 @@ module Facet
         return nil unless ti = tex_idx
         return nil if ti < 0 || ti >= textures.size
         tex = textures[ti]
-        ii = tex.source ||
-             tex.extensions.try(&.["EXT_texture_webp"]?.try(&.as_h?.try(&.["source"]?.try(&.as_i64?.try(&.to_i32)))))
+        ii = Schema::Extensions.texture_effective_source(tex)
         return nil unless ii
         if cached = cache[ii]?
           return cached

@@ -77,6 +77,16 @@ module Facet
         @extras : JSON::Any? = nil,
       )
       end
+
+      def local_matrix : Math::Mat4
+        if mat = @matrix
+          return Math::Mat4.from_array(mat) if mat.size == 16
+        end
+        t = (tr = @translation) && tr.size >= 3 ? Math::Vec3.new(tr[0], tr[1], tr[2]) : Math::Vec3.new
+        r = (rot = @rotation) && rot.size >= 4 ? Math::Quat.new(rot[0], rot[1], rot[2], rot[3]) : Math::Quat.identity
+        s = (sc = @scale) && sc.size >= 3 ? Math::Vec3.new(sc[0], sc[1], sc[2]) : Math::Vec3.new(1.0, 1.0, 1.0)
+        Math::Mat4.from_trs(t, r, s)
+      end
     end
 
     class Primitive
@@ -288,9 +298,16 @@ module Facet
       end
     end
 
+    module TextureRef
+      abstract def index : Int32
+      abstract def index=(index : Int32)
+      abstract def extensions : Hash(String, JSON::Any)?
+    end
+
     class TextureInfo
       include JSON::Serializable
       include JSON::Serializable::Unmapped
+      include TextureRef
 
       property index : Int32
 
@@ -312,6 +329,7 @@ module Facet
     class NormalTextureInfo
       include JSON::Serializable
       include JSON::Serializable::Unmapped
+      include TextureRef
 
       property index : Int32
 
@@ -335,6 +353,7 @@ module Facet
     class OcclusionTextureInfo
       include JSON::Serializable
       include JSON::Serializable::Unmapped
+      include TextureRef
 
       property index : Int32
 

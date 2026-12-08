@@ -105,4 +105,47 @@ describe Facet::AccessorView do
     view.read_vec3(1).should eq(Facet::Math::Vec3.new(9.0, 8.0, 7.0))
     view.read_vec3(2).should eq(Facet::Math::Vec3.new(0.0, 0.0, 0.0))
   end
+
+  it "computes min/max bounds via AccessorView.compute_min_max and guards non-finite floats" do
+    io = IO::Memory.new
+    [-1.5_f32, 2.0_f32, 0.5_f32, 3.0_f32, -4.0_f32, 1.0_f32].each { |v| io.write_bytes(v, IO::ByteFormat::LittleEndian) }
+    min_f, max_f = Facet::AccessorView.compute_min_max(io.to_slice, 2, Facet::AccessorView::FLOAT, 3, false)
+    min_f.should eq([-1.5, -4.0, 0.5])
+    max_f.should eq([3.0, 2.0, 1.0])
+
+    # Normalized UNSIGNED_BYTE
+    u8_bytes = Bytes[0_u8, 255_u8, 128_u8, 0_u8]
+    min_u8, max_u8 = Facet::AccessorView.compute_min_max(u8_bytes, 2, Facet::AccessorView::UNSIGNED_BYTE, 2, true)
+    min_u8.not_nil![0].should be_close(0.0, 1e-6)
+    max_u8.not_nil![0].should be_close(128.0 / 255.0, 1e-6)
+    max_u8.not_nil![1].should be_close(1.0, 1e-6)
+
+    # NaN produces {nil, nil}
+    nan_io = IO::Memory.new
+    nan_io.write_bytes(Float32::NAN, IO::ByteFormat::LittleEndian)
+    nan_min, nan_max = Facet::AccessorView.compute_min_max(nan_io.to_slice, 1, Facet::AccessorView::FLOAT, 1, false)
+    nan_min.should be_nil
+    nan_max.should be_nil
+  end
+
+  it "appends synchronized buffer, buffer_view, and accessor via Document#append_accessor" do
+    doc = Facet::Document.new(root: Facet::Schema::Root.new)
+    io = IO::Memory.new
+    [1.0_f32, 2.0_f32, 3.0_f32].each { |v| io.write_bytes(v, IO::ByteFormat::LittleEndian) }
+    acc_idx = doc.append_accessor(
+      io.to_slice,
+      Facet::AccessorView::FLOAT,
+      1,
+      "VEC3",
+      target: Facet::AccessorView::ARRAY_BUFFER,
+      min: [1.0, 2.0, 3.0],
+      max: [1.0, 2.0, 3.0]
+    )
+    acc_idx.should eq(0)
+    doc.buffers.size.should eq(1)
+    doc.root.buffers.not_nil!.size.should eq(1)
+    doc.root.buffer_views.not_nil!.size.should eq(1)
+    doc.root.buffer_views.not_nil![0].target.should eq(Facet::AccessorView::ARRAY_BUFFER)
+    doc.accessor_view(0).not_nil!.read_vec3(0).should eq(Facet::Math::Vec3.new(1.0, 2.0, 3.0))
+  end
 end

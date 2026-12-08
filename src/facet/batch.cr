@@ -2,7 +2,7 @@ require "json"
 
 module Facet
   module Batch
-    SKIP_DIRS = Set{"node_modules", ".git", ".godot", ".shards"}
+    SKIP_DIRS = FS::DEFAULT_SKIP_DIRS
 
     struct BatchCheckResult
       include JSON::Serializable
@@ -52,7 +52,10 @@ module Facet
         end
 
         if File.directory?(path)
-          walk_dir(path, found)
+          FS.walk_dir(path, skip_dirs: SKIP_DIRS) do |full, entry|
+            ext = File.extname(entry).downcase
+            found << full if ext == ".glb" || ext == ".gltf"
+          end
         else
           found << path
         end
@@ -89,7 +92,7 @@ module Facet
                     issues: cached_res.issues
                   )
                 end
-              rescue
+              rescue JSON::Error
               end
             end
             res = Checker.check(file, file_cfg)
@@ -161,22 +164,6 @@ module Facet
         duration_ms: duration_ms,
         reports: reports
       )
-    end
-
-    private def self.walk_dir(dir : String, found : Set(String)) : Nil
-      Dir.each_child(dir) do |entry|
-        next if SKIP_DIRS.includes?(entry)
-        full = File.join(dir, entry)
-        if File.directory?(full)
-          next if File.symlink?(full)
-          walk_dir(full, found)
-        else
-          ext = File.extname(entry).downcase
-          if ext == ".glb" || ext == ".gltf"
-            found << full
-          end
-        end
-      end
     end
   end
 end

@@ -67,8 +67,6 @@ module Facet
                       rescue ex : ArgumentError
                         raise ValidationError.new("Invalid --rename regex '#{pat}': #{ex.message}")
                       end
-                    else
-                      nil
                     end
 
         root = doc.root
@@ -105,9 +103,7 @@ module Facet
         if options.z_up_to_y_up? || !scale_val.nil?
           rot = if options.z_up_to_y_up?
                   half = -::Math::PI * 0.25
-                  [ ::Math.sin(half), 0.0, 0.0, ::Math.cos(half) ]
-                else
-                  nil
+                  [::Math.sin(half), 0.0, 0.0, ::Math.cos(half)]
                 end
           sc_arr = scale_val.try { |s| [s, s, s] }
           wrap_active_roots!(root, translation: nil, rotation: rot, scale: sc_arr, name: "SceneTransformRoot")
@@ -117,7 +113,7 @@ module Facet
         piv_applied : String? = nil
         if piv = options.pivot
           piv_norm = piv.downcase
-          insp = Inspector.inspect(doc)
+          insp = DocumentMetrics.summarize(doc, compute_bounds: true)
           if (bmin = insp.bounds_min) && (bmax = insp.bounds_max) && bmin.size >= 3 && bmax.size >= 3
             cx = (bmin[0] + bmax[0]) * 0.5
             cy = (bmin[1] + bmax[1]) * 0.5
@@ -157,9 +153,6 @@ module Facet
         return 0 if nodes.nil? || meshes.nil?
 
         baked = 0
-        buffers = doc.buffers.dup
-        root_buffers = root.buffers ||= [] of Schema::Buffer
-        views = root.buffer_views ||= [] of Schema::BufferView
         accessors = root.accessors ||= [] of Schema::Accessor
 
         nodes.each do |node|
@@ -190,7 +183,7 @@ module Facet
                       IO::ByteFormat::LittleEndian.encode(y.to_f32, bytes[i * 12 + 4, 4])
                       IO::ByteFormat::LittleEndian.encode(z.to_f32, bytes[i * 12 + 8, 4])
                     end
-                    new_attrs["POSITION"] = append_acc!(buffers, root_buffers, views, accessors, bytes, 5126, cnt, "VEC3", 34962, min_v, max_v)
+                    new_attrs["POSITION"] = doc.append_accessor(bytes, AccessorView::FLOAT, cnt, "VEC3", target: AccessorView::ARRAY_BUFFER, min: min_v, max: max_v)
                   end
                 end
 
@@ -207,7 +200,7 @@ module Facet
                       IO::ByteFormat::LittleEndian.encode((ny * inv).to_f32, bytes[i * 12 + 4, 4])
                       IO::ByteFormat::LittleEndian.encode((nz * inv).to_f32, bytes[i * 12 + 8, 4])
                     end
-                    new_attrs["NORMAL"] = append_acc!(buffers, root_buffers, views, accessors, bytes, 5126, cnt, "VEC3", 34962, nil, nil)
+                    new_attrs["NORMAL"] = doc.append_accessor(bytes, AccessorView::FLOAT, cnt, "VEC3", target: AccessorView::ARRAY_BUFFER)
                   end
                 end
 
@@ -222,7 +215,7 @@ module Facet
                       IO::ByteFormat::LittleEndian.encode((t.z * fz).to_f32, bytes[i * 16 + 8, 4])
                       IO::ByteFormat::LittleEndian.encode(t.w.to_f32, bytes[i * 16 + 12, 4])
                     end
-                    new_attrs["TANGENT"] = append_acc!(buffers, root_buffers, views, accessors, bytes, 5126, cnt, "VEC4", 34962, nil, nil)
+                    new_attrs["TANGENT"] = doc.append_accessor(bytes, AccessorView::FLOAT, cnt, "VEC4", target: AccessorView::ARRAY_BUFFER)
                   end
                 end
 
@@ -240,7 +233,7 @@ module Facet
                         IO::ByteFormat::LittleEndian.encode(i2, idx_bytes[(ti * 3 + 1) * 4, 4])
                         IO::ByteFormat::LittleEndian.encode(i1, idx_bytes[(ti * 3 + 2) * 4, 4])
                       end
-                      new_idx = append_acc!(buffers, root_buffers, views, accessors, idx_bytes, 5125, iv.count, "SCALAR", 34963, nil, nil)
+                      new_idx = doc.append_accessor(idx_bytes, AccessorView::UNSIGNED_INT, iv.count, "SCALAR", target: AccessorView::ELEMENT_ARRAY_BUFFER)
                     end
                   elsif pos_acc = new_attrs["POSITION"]?
                     vcnt = accessors[pos_acc].count
@@ -252,7 +245,7 @@ module Facet
                       IO::ByteFormat::LittleEndian.encode(base + 2_u32, idx_bytes[(ti * 3 + 1) * 4, 4])
                       IO::ByteFormat::LittleEndian.encode(base + 1_u32, idx_bytes[(ti * 3 + 2) * 4, 4])
                     end
-                    new_idx = append_acc!(buffers, root_buffers, views, accessors, idx_bytes, 5125, tri_cnt * 3, "SCALAR", 34963, nil, nil)
+                    new_idx = doc.append_accessor(idx_bytes, AccessorView::UNSIGNED_INT, tri_cnt * 3, "SCALAR", target: AccessorView::ELEMENT_ARRAY_BUFFER)
                   end
                 end
 
@@ -274,7 +267,6 @@ module Facet
           baked += 1
         end
 
-        doc.buffers = buffers
         baked
       end
 
@@ -320,11 +312,15 @@ module Facet
         protected_nodes = Set(Int32).new
         (root.animations || [] of Schema::Animation).each do |anim|
           anim.channels.each do |ch|
-            protected_nodes << ch.target.node.not_nil! if ch.target.node
+            if node_idx = ch.target.node
+              protected_nodes << node_idx
+            end
           end
         end
         (root.skins || [] of Schema::Skin).each do |skin|
-          protected_nodes << skin.skeleton.not_nil! if skin.skeleton
+          if skel_idx = skin.skeleton
+            protected_nodes << skel_idx
+          end
           skin.joints.each { |j| protected_nodes << j }
         end
         nodes.each_with_index do |node, idx|
@@ -346,11 +342,11 @@ module Facet
             children = node.children
             next if children.nil? || children.empty?
 
-            p_mat = node_local_matrix(node)
+            p_mat = node.local_matrix
             children.each do |ci|
               next if ci < 0 || ci >= nodes.size
               child = nodes[ci]
-              c_mat = p_mat * node_local_matrix(child)
+              c_mat = p_mat * child.local_matrix
               apply_mat4_to_node!(child, c_mat)
             end
 
@@ -382,16 +378,6 @@ module Facet
         end
 
         flattened
-      end
-
-      private def self.node_local_matrix(node : Schema::Node) : Math::Mat4
-        if mat = node.matrix
-          return Math::Mat4.from_array(mat) if mat.size == 16
-        end
-        t = (tr = node.translation) && tr.size >= 3 ? Math::Vec3.new(tr[0], tr[1], tr[2]) : Math::Vec3.new
-        r = (rot = node.rotation) && rot.size >= 4 ? Math::Quat.new(rot[0], rot[1], rot[2], rot[3]) : Math::Quat.identity
-        s = (sc = node.scale) && sc.size >= 3 ? Math::Vec3.new(sc[0], sc[1], sc[2]) : Math::Vec3.new(1.0, 1.0, 1.0)
-        Math::Mat4.from_trs(t, r, s)
       end
 
       private def self.apply_mat4_to_node!(node : Schema::Node, mat : Math::Mat4) : Nil
@@ -428,36 +414,6 @@ module Facet
         nodes << wrapper
         scene.nodes = [wrapper_idx]
         root.scenes = scenes
-      end
-
-      private def self.append_acc!(
-        buffers : Array(Bytes?),
-        root_buffers : Array(Schema::Buffer),
-        views : Array(Schema::BufferView),
-        accessors : Array(Schema::Accessor),
-        bytes : Bytes,
-        comp_type : Int32,
-        count : Int32,
-        type : String,
-        target : Int32?,
-        min : Array(Float64)?,
-        max : Array(Float64)?,
-      ) : Int32
-        buf_i = buffers.size
-        buffers << bytes.as(Bytes?)
-        root_buffers << Schema::Buffer.new(byte_length: bytes.size)
-        bv_i = views.size
-        views << Schema::BufferView.new(buffer: buf_i, byte_offset: 0, byte_length: bytes.size, target: target)
-        acc_i = accessors.size
-        accessors << Schema::Accessor.new(
-          buffer_view: bv_i,
-          component_type: comp_type,
-          count: count,
-          type: type,
-          min: min,
-          max: max
-        )
-        acc_i
       end
     end
   end

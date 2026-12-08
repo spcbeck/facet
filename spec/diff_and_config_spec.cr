@@ -16,6 +16,27 @@ describe Facet::Diff do
       diff.nodes_removed.should be_empty
     end
   end
+
+  it "formats negative byte deltas in human units in CLI diff output" do
+    FacetFixtures.with_temp_dir do |dir|
+      a_path = File.join(dir, "larger.glb")
+      b_path = File.join(dir, "smaller.glb")
+      File.write(b_path, FacetFixtures.make_sample_glb(64, 64))
+
+      doc = Facet.load(b_path)
+      doc.root.extras = JSON::Any.new({"padding" => JSON::Any.new("x" * 4096)})
+      Facet::Packer.save_document(doc, a_path)
+
+      stdout = IO::Memory.new
+      stderr = IO::Memory.new
+      code = Facet::CLI.run(["diff", a_path, b_path], stdout, stderr)
+      code.should eq(0)
+      out_s = stdout.to_s
+      out_s.should contain("File size")
+      out_s.should match(/-\d+(?:\.\d+)? KiB/)
+      out_s.should_not match(/-\d{4,} B/)
+    end
+  end
 end
 
 describe Facet::BudgetConfig do
@@ -72,5 +93,20 @@ describe Facet::BudgetConfig do
       )
       res_override.passed?.should be_true
     end
+  end
+
+  it "matches glob patterns and formats bytes/rounds numbers consistently" do
+    Facet::Glob.match?("*.glb", "assets/ships/fighter.glb").should be_true
+    Facet::Glob.match?("ships/**/fighter_?.glb", "assets/ships/a/b/fighter_1.glb").should be_true
+    Facet::Glob.match?("ships/*.glb", "assets/ships/sub/fighter.glb").should be_false
+
+    Facet::Format.bytes(512_i64).should eq("512 B")
+    Facet::Format.bytes(2048_i64).should eq("2.0 KiB")
+    Facet::Format.bytes(-204_800_i64).should eq("-200.0 KiB")
+    Facet::Format.bytes(1024_i64 * 1024_i64 * 2_i64).should eq("2.0 MiB")
+
+    Facet::Format.round(1.23456, 3).should eq(1.235)
+    Facet::Format.round(Float64::NAN, 2).should eq(0.0)
+    Facet::Format.round(Float64::INFINITY, 2).should eq(0.0)
   end
 end

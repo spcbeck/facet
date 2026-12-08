@@ -279,7 +279,7 @@ module Facet
       end
 
       FileScan.new(scanned_imgs, scanned_meshes, images.size, total_prims)
-    rescue ex : Facet::Error
+    rescue Facet::Error
       FileScan.new([] of ScannedImage, [] of ScannedMesh, 0, 0)
     end
 
@@ -359,7 +359,7 @@ module Facet
     end
 
     private EXTERNAL_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".ktx2"}
-    private SKIP_DIRS                 = {".git", ".godot", "node_modules", ".shards"}
+    private SKIP_DIRS                 = FS::DEFAULT_SKIP_DIRS
 
     private def self.discover_external_images(dirs : Array(String)) : Array(String)
       files = [] of String
@@ -370,21 +370,13 @@ module Facet
           next
         end
         next unless Dir.exists?(dir)
-        walk_external_dir(dir, files)
-      end
-      files.uniq.sort!
-    end
-
-    private def self.walk_external_dir(dir : String, files : Array(String)) : Nil
-      Dir.each_child(dir) do |entry|
-        next if SKIP_DIRS.includes?(entry)
-        full = File.join(dir, entry)
-        if Dir.exists?(full)
-          walk_external_dir(full, files)
-        elsif File.file?(full) && EXTERNAL_IMAGE_EXTENSIONS.includes?(File.extname(entry).downcase)
-          files << full
+        FS.walk_dir(dir, skip_dirs: SKIP_DIRS) do |full, entry|
+          if File.file?(full) && EXTERNAL_IMAGE_EXTENSIONS.includes?(File.extname(entry).downcase)
+            files << full
+          end
         end
       end
+      files.uniq.sort!
     end
 
     private def self.scan_external_image(img_path : String, min_bytes : Int64) : ScannedImage?
@@ -403,7 +395,7 @@ module Facet
         height: info.height,
       )
       ScannedImage.new(sha, bytes.size.to_i64, occ)
-    rescue ex
+    rescue IO::Error | Facet::Error
       nil
     end
   end

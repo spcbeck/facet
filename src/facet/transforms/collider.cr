@@ -429,10 +429,6 @@ module Facet
         indices : Array(UInt32),
         node_name : String,
       ) : {Int32, Int32}
-        buffers = doc.buffers.dup
-        root_buffers = root.buffers ||= [] of Schema::Buffer
-        views = root.buffer_views ||= [] of Schema::BufferView
-        accessors = root.accessors ||= [] of Schema::Accessor
         meshes = root.meshes ||= [] of Schema::Mesh
         nodes = root.nodes ||= [] of Schema::Node
 
@@ -449,17 +445,12 @@ module Facet
           IO::ByteFormat::LittleEndian.encode(z.to_f32, pos_bytes[i * 12 + 8, 4])
         end
 
-        pos_buf_i = buffers.size
-        buffers << pos_bytes.as(Bytes?)
-        root_buffers << Schema::Buffer.new(byte_length: pos_bytes.size)
-        pos_bv_i = views.size
-        views << Schema::BufferView.new(buffer: pos_buf_i, byte_offset: 0, byte_length: pos_bytes.size, target: 34962)
-        pos_acc_i = accessors.size
-        accessors << Schema::Accessor.new(
-          buffer_view: pos_bv_i,
-          component_type: 5126,
-          count: verts.size,
-          type: "VEC3",
+        pos_acc_i = doc.append_accessor(
+          pos_bytes,
+          AccessorView::FLOAT,
+          verts.size,
+          "VEC3",
+          target: AccessorView::ARRAY_BUFFER,
           min: min_v,
           max: max_v
         )
@@ -474,17 +465,12 @@ module Facet
           end
         end
 
-        idx_buf_i = buffers.size
-        buffers << idx_bytes.as(Bytes?)
-        root_buffers << Schema::Buffer.new(byte_length: idx_bytes.size)
-        idx_bv_i = views.size
-        views << Schema::BufferView.new(buffer: idx_buf_i, byte_offset: 0, byte_length: idx_bytes.size, target: 34963)
-        idx_acc_i = accessors.size
-        accessors << Schema::Accessor.new(
-          buffer_view: idx_bv_i,
-          component_type: use_u16 ? 5123 : 5125,
-          count: indices.size,
-          type: "SCALAR"
+        idx_acc_i = doc.append_accessor(
+          idx_bytes,
+          use_u16 ? AccessorView::UNSIGNED_SHORT : AccessorView::UNSIGNED_INT,
+          indices.size,
+          "SCALAR",
+          target: AccessorView::ELEMENT_ARRAY_BUFFER
         )
 
         mesh_i = meshes.size
@@ -494,7 +480,6 @@ module Facet
         )
         node_i = nodes.size
         nodes << Schema::Node.new(name: node_name, mesh: mesh_i)
-        doc.buffers = buffers
         {mesh_i, node_i}
       end
 

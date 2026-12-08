@@ -134,7 +134,7 @@ describe "Facet::Transforms::Join enhancements and Facet::Transforms::Mat" do
     pbr = mat.pbr_metallic_roughness.not_nil!
     pbr.roughness_factor.should eq(0.45)
     pbr.metallic_factor.should eq(0.4)
-    mat.double_sided.should eq(true)
+    mat.double_sided.should be_true
     mat.alpha_mode.should eq("MASK")
     mat.alpha_cutoff.should eq(0.5)
     mat.extensions.should be_nil

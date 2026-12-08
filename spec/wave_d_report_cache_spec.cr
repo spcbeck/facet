@@ -22,12 +22,12 @@ private def make_simple_box_glb(dir : String, name : String, scale_x : Float32 =
   bin = io.to_slice
 
   gltf = {
-    asset:       {version: "2.0"},
-    scene:       0,
-    scenes:      [{nodes: [0]}],
-    nodes:       [{mesh: 0, name: name}],
-    meshes:      [{name: name, primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
-    accessors:   [
+    asset:     {version: "2.0"},
+    scene:     0,
+    scenes:    [{nodes: [0]}],
+    nodes:     [{mesh: 0, name: name}],
+    meshes:    [{name: name, primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
+    accessors: [
       {bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-scale_x, -1.0, -1.0], max: [scale_x, 1.0, 1.0]},
       {bufferView: 1, componentType: 5123, count: 36, type: "SCALAR"},
     ],
@@ -56,7 +56,7 @@ describe "Wave D report, incremental cache, and watch" do
       tex_out = File.join(dir, "tex_out")
       Dir.mkdir_p(assets_dir)
 
-      glb = make_simple_box_glb(assets_dir, "crate", 1.0_f32)
+      make_simple_box_glb(assets_dir, "crate", 1.0_f32)
 
       # 1. check --cache miss -> hit -> option invalidation -> content invalidation
       cfg_pass = Facet::Checker::CheckConfig.new(max_triangles: 100_i64, deep: true)
@@ -99,6 +99,57 @@ describe "Wave D report, incremental cache, and watch" do
       r2 = Facet.tex(tex_src, File.join(tex_out, "sprite.png"), t_opts, cache_dir: cache_dir)
       r2.new_width.should eq(8)
       File.exists?(File.join(tex_out, "sprite.png")).should be_true
+    end
+  end
+
+  it "invalidates cache for multi-file .gltf when an external .bin dependency changes" do
+    FacetFixtures.with_temp_dir do |dir|
+      cache_dir = File.join(dir, "cache")
+      gltf_p = File.join(dir, "ext_box.gltf")
+      bin_p = File.join(dir, "ext_box.bin")
+
+      io = IO::Memory.new
+      [
+        {-1.0_f32, -1.0_f32, -1.0_f32}, {1.0_f32, -1.0_f32, -1.0_f32},
+        {1.0_f32, 1.0_f32, -1.0_f32}, {-1.0_f32, 1.0_f32, -1.0_f32},
+      ].each do |(x, y, z)|
+        io.write_bytes(x, IO::ByteFormat::LittleEndian)
+        io.write_bytes(y, IO::ByteFormat::LittleEndian)
+        io.write_bytes(z, IO::ByteFormat::LittleEndian)
+      end
+      idx_off = io.pos
+      [0_u16, 1_u16, 2_u16, 0_u16, 2_u16, 3_u16].each do |iv|
+        io.write_bytes(iv, IO::ByteFormat::LittleEndian)
+      end
+      bin = io.to_slice
+      File.write(bin_p, bin)
+
+      gltf = {
+        asset:     {version: "2.0"},
+        scene:     0,
+        scenes:    [{nodes: [0]}],
+        nodes:     [{mesh: 0, name: "Quad"}],
+        meshes:    [{name: "Quad", primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
+        accessors: [
+          {bufferView: 0, componentType: 5126, count: 4, type: "VEC3", min: [-1.0, -1.0, -1.0], max: [1.0, 1.0, -1.0]},
+          {bufferView: 1, componentType: 5123, count: 6, type: "SCALAR"},
+        ],
+        bufferViews: [
+          {buffer: 0, byteOffset: 0, byteLength: 48},
+          {buffer: 0, byteOffset: idx_off, byteLength: 12},
+        ],
+        buffers: [{uri: "ext_box.bin", byteLength: bin.size}],
+      }
+      File.write(gltf_p, gltf.to_json)
+
+      cfg = Facet::Checker::CheckConfig.new(deep: true)
+      res1 = Facet::Batch.check([gltf_p], cfg, cache_dir: cache_dir)
+      res1.passed?.should be_true
+
+      # Mutate only the external .bin without touching ext_box.gltf
+      File.write(bin_p, Bytes[1_u8, 2_u8, 3_u8, 4_u8])
+      res2 = Facet::Batch.check([gltf_p], cfg, cache_dir: cache_dir)
+      res2.passed?.should be_false
     end
   end
 

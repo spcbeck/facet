@@ -4,17 +4,17 @@ module Facet
   module Transforms
     module GraphRefs
       class Reachability
-        getter nodes = Set(Int32).new
-        getter meshes = Set(Int32).new
-        getter materials = Set(Int32).new
-        getter textures = Set(Int32).new
-        getter images = Set(Int32).new
-        getter samplers = Set(Int32).new
-        getter accessors = Set(Int32).new
-        getter buffer_views = Set(Int32).new
-        getter animations = Set(Int32).new
-        getter skins = Set(Int32).new
-        getter cameras = Set(Int32).new
+        getter nodes : Set(Int32) = Set(Int32).new
+        getter meshes : Set(Int32) = Set(Int32).new
+        getter materials : Set(Int32) = Set(Int32).new
+        getter textures : Set(Int32) = Set(Int32).new
+        getter images : Set(Int32) = Set(Int32).new
+        getter samplers : Set(Int32) = Set(Int32).new
+        getter accessors : Set(Int32) = Set(Int32).new
+        getter buffer_views : Set(Int32) = Set(Int32).new
+        getter animations : Set(Int32) = Set(Int32).new
+        getter skins : Set(Int32) = Set(Int32).new
+        getter cameras : Set(Int32) = Set(Int32).new
       end
 
       def self.analyze_reachability(root : Schema::Root) : Reachability
@@ -352,18 +352,25 @@ module Facet
         end
       end
 
+      def self.remap_tex_info(info : Schema::TextureRef?, tex_map : Hash(Int32, Int32)) : Nil
+        return unless info
+        if mapped = tex_map[info.index]?
+          info.index = mapped
+        end
+      end
+
       def self.remap_buffer_view_extension_buffers(
         ext : Hash(String, JSON::Any)?,
         new_buffer_idx : Int32,
         new_byte_offset : Int32? = nil,
       ) : Nil
         return unless ext
-        if meshopt = ext["EXT_meshopt_compression"]?.try(&.as_h?)
+        if meshopt = ext[Schema::Extensions::EXT_MESHOPT]?.try(&.as_h?)
           if meshopt.has_key?("buffer")
             new_m = meshopt.dup
             new_m["buffer"] = JSON::Any.new(new_buffer_idx.to_i64)
             new_m["byteOffset"] = JSON::Any.new(new_byte_offset.to_i64) if new_byte_offset
-            ext["EXT_meshopt_compression"] = JSON::Any.new(new_m)
+            ext[Schema::Extensions::EXT_MESHOPT] = JSON::Any.new(new_m)
           end
         end
       end
@@ -385,10 +392,10 @@ module Facet
         has_meshopt = false
 
         views.each_with_index do |view, idx|
-          if ext = view.extensions.try(&.["EXT_meshopt_compression"]?.try(&.as_h?))
+          if Schema::Extensions.meshopt_view?(view)
             has_meshopt = true
             comp_bytes = Document.raw_meshopt_view_bytes(doc, view)
-            pad_to_4(unified)
+            GLB.pad_to_4(unified)
             comp_off = unified.size.to_i32
             if comp_bytes
               unified.write(comp_bytes)
@@ -402,7 +409,7 @@ module Facet
             fallback_offset += view.byte_length
           else
             raw = doc.buffer_view_bytes(idx)
-            pad_to_4(unified)
+            GLB.pad_to_4(unified)
             offset = unified.size.to_i32
             if raw
               unified.write(raw)
@@ -417,8 +424,7 @@ module Facet
 
         bytes = unified.to_slice
         if has_meshopt
-          fallback_ext = Hash(String, JSON::Any).new
-          fallback_ext["EXT_meshopt_compression"] = JSON::Any.new({"fallback" => JSON::Any.new(true)})
+          fallback_ext = Schema::Extensions.meshopt_fallback_buffer_ext
           fallback_len = fallback_offset > 0 ? fallback_offset : 1
           root.buffers = [
             Schema::Buffer.new(byte_length: bytes.size),
@@ -440,12 +446,6 @@ module Facet
           total += buf.size.to_i64 if buf
         end
         total
-      end
-
-      private def self.pad_to_4(io : IO::Memory) : Nil
-        rem = io.size % 4
-        return if rem == 0
-        (4 - rem).times { io.write_byte(0x00_u8) }
       end
 
       private def self.mark_tex(tex_idx : Int32?, max_count : Int32, out_set : Set(Int32)) : Nil

@@ -42,16 +42,16 @@ module Facet
         out_kinds = StaticArray(ChannelSrcKind, 4).new(ChannelSrcKind::ConstOne)
         4.times do |i|
           out_kinds[i] = case tokens[i]
-                         when "r"            then ChannelSrcKind::ChanR
-                         when "g"            then ChannelSrcKind::ChanG
-                         when "b"            then ChannelSrcKind::ChanB
-                         when "a"            then ChannelSrcKind::ChanA
-                         when "0"            then ChannelSrcKind::ConstZero
-                         when "1", "255"     then ChannelSrcKind::ConstOne
-                         when "1-r", "!r"    then ChannelSrcKind::InvR
-                         when "1-g", "!g"    then ChannelSrcKind::InvG
-                         when "1-b", "!b"    then ChannelSrcKind::InvB
-                         when "1-a", "!a"    then ChannelSrcKind::InvA
+                         when "r"         then ChannelSrcKind::ChanR
+                         when "g"         then ChannelSrcKind::ChanG
+                         when "b"         then ChannelSrcKind::ChanB
+                         when "a"         then ChannelSrcKind::ChanA
+                         when "0"         then ChannelSrcKind::ConstZero
+                         when "1", "255"  then ChannelSrcKind::ConstOne
+                         when "1-r", "!r" then ChannelSrcKind::InvR
+                         when "1-g", "!g" then ChannelSrcKind::InvG
+                         when "1-b", "!b" then ChannelSrcKind::InvB
+                         when "1-a", "!a" then ChannelSrcKind::InvA
                          else
                            raise ValidationError.new("Invalid channel token '#{tokens[i]}' in --swizzle spec '#{spec}'")
                          end

@@ -47,7 +47,7 @@ module Facet
         raise ValidationError.new("--min-instances must be >= 2 (got #{options.min_instances})") if options.min_instances < 2
 
         root = doc.root
-        before_insp = Inspector.inspect(doc)
+        before_insp = DocumentMetrics.summarize(doc)
         bytes_before = GraphRefs.document_payload_bytes(doc)
 
         nodes = root.nodes
@@ -183,7 +183,7 @@ module Facet
 
         Prune.apply(doc)
 
-        after_insp = Inspector.inspect(doc)
+        after_insp = DocumentMetrics.summarize(doc)
         bytes_after = GraphRefs.document_payload_bytes(doc)
 
         InstanceReport.new(
@@ -200,11 +200,15 @@ module Facet
         prot = Set(Int32).new
         (root.animations || [] of Schema::Animation).each do |anim|
           anim.channels.each do |ch|
-            prot << ch.target.node.not_nil! if ch.target.node
+            if node_idx = ch.target.node
+              prot << node_idx
+            end
           end
         end
         (root.skins || [] of Schema::Skin).each do |skin|
-          prot << skin.skeleton.not_nil! if skin.skeleton
+          if skel_idx = skin.skeleton
+            prot << skel_idx
+          end
           skin.joints.each { |j| prot << j }
         end
         nodes.each_with_index do |node, idx|
@@ -235,7 +239,7 @@ module Facet
 
         stack << node_idx
         node = nodes[node_idx]
-        world_mat = parent_mat * node_local_matrix(node)
+        world_mat = parent_mat * node.local_matrix
 
         has_children = (ch = node.children) && !ch.empty?
         if !has_children && !prot.includes?(node_idx)
@@ -252,16 +256,6 @@ module Facet
           ch.each { |c_idx| collect_candidates(nodes, meshes, c_idx, world_mat, prot, stack, candidates) }
         end
         stack.delete(node_idx)
-      end
-
-      private def self.node_local_matrix(node : Schema::Node) : Math::Mat4
-        if mat = node.matrix
-          return Math::Mat4.from_array(mat) if mat.size == 16
-        end
-        t = (tr = node.translation) && tr.size >= 3 ? Math::Vec3.new(tr[0], tr[1], tr[2]) : Math::Vec3.new
-        r = (rot = node.rotation) && rot.size >= 4 ? Math::Quat.new(rot[0], rot[1], rot[2], rot[3]) : Math::Quat.identity
-        s = (sc = node.scale) && sc.size >= 3 ? Math::Vec3.new(sc[0], sc[1], sc[2]) : Math::Vec3.new(1.0, 1.0, 1.0)
-        Math::Mat4.from_trs(t, r, s)
       end
 
       private def self.decompose_trs(m : Math::Mat4) : {Math::Vec3, Math::Quat, Math::Vec3}?
@@ -385,7 +379,7 @@ module Facet
         acc_i = accessors.size
         accessors << Schema::Accessor.new(
           buffer_view: bv_i,
-          component_type: 5126,
+          component_type: AccessorView::FLOAT,
           count: count,
           type: type,
           min: min,

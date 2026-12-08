@@ -111,8 +111,6 @@ module Facet
       budget_cfg = options.config_path.try { |p| BudgetConfig.load(p) }
       resolver : Proc(String, Checker::CheckConfig)? = if bc = budget_cfg
         ->(file_path : String) { BudgetConfig.resolve_for(file_path, bc, base_cfg, cli_set) }
-      else
-        nil
       end
 
       chk_batch = Batch.check(paths, base_cfg, config_resolver: resolver, jobs: options.jobs, cache_dir: options.cache_dir)
@@ -204,11 +202,11 @@ module Facet
         io.puts "| :--- | :--- |"
         io.puts "| Status | #{report.passed? ? "PASS" : "FAIL"} (#{report.passed_files}/#{report.total_files} passed) |"
         io.puts "| Issues | #{report.total_errors} error(s), #{report.total_warnings} warning(s) |"
-        io.puts "| Total Payload | #{fmt_bytes(report.total_file_bytes)} |"
-        io.puts "| Total Est. VRAM | #{fmt_bytes(report.total_vram_bytes)} |"
+        io.puts "| Total Payload | #{Format.bytes(report.total_file_bytes)} |"
+        io.puts "| Total Est. VRAM | #{Format.bytes(report.total_vram_bytes)} |"
         io.puts "| Total Triangles / Draw Calls | #{report.total_triangles} tris / #{report.total_draw_calls} DC |"
         if report.duplicate_image_wasted_bytes > 0 || report.duplicate_mesh_wasted_bytes > 0
-          io.puts "| Duplicate Waste | Images: #{fmt_bytes(report.duplicate_image_wasted_bytes)}, Meshes: #{fmt_bytes(report.duplicate_mesh_wasted_bytes)} |"
+          io.puts "| Duplicate Waste | Images: #{Format.bytes(report.duplicate_image_wasted_bytes)}, Meshes: #{Format.bytes(report.duplicate_mesh_wasted_bytes)} |"
         end
         io.puts "| Scan Duration | #{report.duration_ms} ms |"
 
@@ -234,7 +232,7 @@ module Facet
           io.puts "| :--- | ---: | ---: | ---: | ---: | :---: |"
           report.assets.first(limit).each do |row|
             st = row.passed? ? "PASS" : "FAIL (#{row.error_count}E/#{row.warning_count}W)"
-            io.puts "| `#{row.file}` | #{row.triangles} | #{row.draw_calls} | #{fmt_bytes(row.file_size)} | #{fmt_bytes(row.estimated_vram_bytes)} | #{st} |"
+            io.puts "| `#{row.file}` | #{row.triangles} | #{row.draw_calls} | #{Format.bytes(row.file_size)} | #{Format.bytes(row.estimated_vram_bytes)} | #{st} |"
           end
         end
       end
@@ -281,12 +279,12 @@ module Facet
             <span class="pill #{status_cls}">#{status_txt} (#{report.passed_files}/#{report.total_files})</span>
           </header>
           <section class="grid">
-            <div class="card"><div class="k">Total Size</div><div class="v">#{HTML.escape(fmt_bytes(report.total_file_bytes))}</div></div>
-            <div class="card"><div class="k">Est. VRAM</div><div class="v">#{HTML.escape(fmt_bytes(report.total_vram_bytes))}</div></div>
+            <div class="card"><div class="k">Total Size</div><div class="v">#{HTML.escape(Format.bytes(report.total_file_bytes))}</div></div>
+            <div class="card"><div class="k">Est. VRAM</div><div class="v">#{HTML.escape(Format.bytes(report.total_vram_bytes))}</div></div>
             <div class="card"><div class="k">Triangles</div><div class="v">#{report.total_triangles}</div></div>
             <div class="card"><div class="k">Draw Calls</div><div class="v">#{report.total_draw_calls}</div></div>
             <div class="card"><div class="k">Errors / Warnings</div><div class="v">#{report.total_errors} / #{report.total_warnings}</div></div>
-            <div class="card"><div class="k">Dup Waste</div><div class="v">#{HTML.escape(fmt_bytes(dup_total))}</div></div>
+            <div class="card"><div class="k">Dup Waste</div><div class="v">#{HTML.escape(Format.bytes(dup_total))}</div></div>
           </section>
           <table>
             <thead>
@@ -309,7 +307,7 @@ module Facet
             io.print "</ul>"
           end
           io.puts "</td>"
-          io.puts "        <td class=\"num\">#{row.triangles}</td><td class=\"num\">#{row.draw_calls}</td><td class=\"num\">#{HTML.escape(fmt_bytes(row.file_size))}</td><td class=\"num\">#{HTML.escape(fmt_bytes(row.estimated_vram_bytes))}</td><td>#{HTML.escape(st)}</td>"
+          io.puts "        <td class=\"num\">#{row.triangles}</td><td class=\"num\">#{row.draw_calls}</td><td class=\"num\">#{HTML.escape(Format.bytes(row.file_size))}</td><td class=\"num\">#{HTML.escape(Format.bytes(row.estimated_vram_bytes))}</td><td>#{HTML.escape(st)}</td>"
           io.puts "      </tr>"
         end
 
@@ -337,9 +335,9 @@ module Facet
                 else                "note"
                 end
           results << JSON::Any.new({
-            "ruleId"  => JSON::Any.new(iss.code),
-            "level"   => JSON::Any.new(lvl),
-            "message" => JSON::Any.new({"text" => JSON::Any.new("#{iss.path}: #{iss.message}")}),
+            "ruleId"    => JSON::Any.new(iss.code),
+            "level"     => JSON::Any.new(lvl),
+            "message"   => JSON::Any.new({"text" => JSON::Any.new("#{iss.path}: #{iss.message}")}),
             "locations" => JSON::Any.new([
               JSON::Any.new({
                 "physicalLocation" => JSON::Any.new({
@@ -375,18 +373,6 @@ module Facet
         ],
       }
       sarif.to_json
-    end
-
-    private def self.fmt_bytes(bytes : Int64) : String
-      if bytes >= 1024_i64 * 1024_i64 * 1024_i64
-        "#{(bytes / (1024.0 * 1024.0 * 1024.0)).round(2)} GiB"
-      elsif bytes >= 1024_i64 * 1024_i64
-        "#{(bytes / (1024.0 * 1024.0)).round(2)} MiB"
-      elsif bytes >= 1024_i64
-        "#{(bytes / 1024.0).round(2)} KiB"
-      else
-        "#{bytes} B"
-      end
     end
   end
 end

@@ -98,7 +98,7 @@ module Facet
 
         mats.each_with_index do |mat, idx|
           mat_name = mat.name || ""
-          is_match = globs.any? { |pat| pat == "*" || BudgetConfig.glob_match?(pat, mat_name) }
+          is_match = globs.any? { |pat| pat == "*" || Glob.match?(pat, mat_name) }
           matched += 1 if is_match
 
           mat_modified = false
@@ -149,8 +149,7 @@ module Facet
               end
             end
 
-            unless options.double_sided.nil?
-              ds = options.double_sided.not_nil!
+            unless (ds = options.double_sided).nil?
               if (mat.double_sided == true) != ds || mat.double_sided.nil?
                 mat.double_sided = ds
                 mat_modified = true

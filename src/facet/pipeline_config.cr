@@ -131,7 +131,7 @@ module Facet
 
     def self.excluded?(file_path : String, config_file : PipelineConfigFile) : Bool
       if global_ex = config_file.exclude
-        return true if global_ex.any? { |pat| BudgetConfig.glob_match?(pat, file_path) }
+        return true if global_ex.any? { |pat| Glob.match?(pat, file_path) }
       end
       false
     end
@@ -144,7 +144,7 @@ module Facet
       if rules = config_file.rules
         rules.each do |rule|
           if pat = rule.match
-            if BudgetConfig.glob_match?(pat, file_path)
+            if Glob.match?(pat, file_path)
               apply_rule(merged, rule)
             end
           end
@@ -199,6 +199,7 @@ module Facet
       lossless = cli_set.includes?("lossless") ? cli_overrides.resize_lossless? : (merged.lossless.nil? ? cli_overrides.resize_lossless? : merged.lossless == true)
       lossless_data = cli_set.includes?("lossless_data") ? cli_overrides.resize_lossless_data? : (merged.lossless_data.nil? ? cli_overrides.resize_lossless_data? : merged.lossless_data == true)
       ktx2_mode = cli_set.includes?("ktx2_mode") ? cli_overrides.resize_ktx2_mode : (merged.ktx2_mode || cli_overrides.resize_ktx2_mode)
+      renorm = cli_set.includes?("renormalize_normals") ? cli_overrides.resize_renormalize_normals? : (merged.renormalize_normals.nil? ? cli_overrides.resize_renormalize_normals? : merged.renormalize_normals == true)
 
       quantize = cli_set.includes?("quantize") ? cli_overrides.quantize? : (merged.quantize.nil? ? cli_overrides.quantize? : merged.quantize == true)
       compress = cli_set.includes?("compress") ? cli_overrides.compress? : (merged.compress.nil? ? cli_overrides.compress? : merged.compress == true)
@@ -233,6 +234,7 @@ module Facet
         resize_lossless: lossless,
         resize_lossless_data: lossless_data,
         resize_ktx2_mode: ktx2_mode,
+        resize_renormalize_normals: renorm,
         resize_color_max_size: c_max,
         resize_normal_max_size: n_max,
         resize_orm_max_size: o_max,
@@ -242,7 +244,8 @@ module Facet
         normalize_ground: cli_overrides.normalize_ground?,
         normalize_scale_to: cli_overrides.normalize_scale_to,
         quantize: quantize,
-        compress: compress
+        compress: compress,
+        jobs: cli_overrides.jobs
       )
     end
 
@@ -282,6 +285,8 @@ module Facet
       lossless = cli_set.includes?("lossless") ? cli_overrides.lossless? : (merged.lossless.nil? ? cli_overrides.lossless? : merged.lossless == true)
       lossless_data = cli_set.includes?("lossless_data") ? cli_overrides.lossless_data? : (merged.lossless_data.nil? ? cli_overrides.lossless_data? : merged.lossless_data == true)
       ktx2_mode = cli_set.includes?("ktx2_mode") ? cli_overrides.ktx2_mode : (merged.ktx2_mode || cli_overrides.ktx2_mode)
+      renorm = cli_set.includes?("renormalize_normals") ? cli_overrides.renormalize_normals? : (merged.renormalize_normals.nil? ? cli_overrides.renormalize_normals? : merged.renormalize_normals == true)
+      max_tex = cli_set.includes?("max_texture_size") ? cli_overrides.max_texture_size : (merged.max_texture_size || cli_overrides.max_texture_size)
 
       c_max = cli_set.includes?("color_max_size") ? cli_overrides.color_max_size : (merged.color_max_size || cli_overrides.color_max_size)
       n_max = cli_set.includes?("normal_max_size") ? cli_overrides.normal_max_size : (merged.normal_max_size || cli_overrides.normal_max_size)
@@ -310,6 +315,8 @@ module Facet
         lossless: lossless,
         lossless_data: lossless_data,
         ktx2_mode: ktx2_mode,
+        renormalize_normals: renorm,
+        max_texture_size: max_tex,
         color_max_size: c_max,
         normal_max_size: n_max,
         orm_max_size: o_max,
@@ -317,7 +324,8 @@ module Facet
         tangents: tangents,
         quantize: quantize,
         compress: compress,
-        output_dir: cli_overrides.output_dir
+        output_dir: cli_overrides.output_dir,
+        jobs: cli_overrides.jobs
       )
     end
 

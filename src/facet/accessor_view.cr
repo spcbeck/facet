@@ -7,6 +7,9 @@ module Facet
     UNSIGNED_INT   = 5125
     FLOAT          = 5126
 
+    ARRAY_BUFFER         = 34962
+    ELEMENT_ARRAY_BUFFER = 34963
+
     getter accessor : Schema::Accessor
 
     @component_size : Int32
@@ -246,6 +249,56 @@ module Facet
         IO::ByteFormat::LittleEndian.decode(UInt32, slice)
       else
         raise ParseError.new("Invalid index componentType: #{comp_type}")
+      end
+    end
+
+    def self.compute_min_max(
+      data : Bytes,
+      count : Int32,
+      comp_type : Int32,
+      comp_count : Int32,
+      normalized : Bool,
+    ) : {Array(Float64)?, Array(Float64)?}
+      return {nil, nil} if count <= 0 || comp_count <= 0
+
+      min_vals = Array(Float64).new(comp_count, Float64::INFINITY)
+      max_vals = Array(Float64).new(comp_count, -Float64::INFINITY)
+      comp_size = component_byte_size(comp_type)
+      elem_size = comp_size * comp_count
+
+      count.times do |i|
+        base = i * elem_size
+        comp_count.times do |comp|
+          v = decode_numeric(data, base + comp * comp_size, comp_type, normalized)
+          return {nil, nil} unless v.finite?
+          min_vals[comp] = v if v < min_vals[comp]
+          max_vals[comp] = v if v > max_vals[comp]
+        end
+      end
+
+      {min_vals, max_vals}
+    end
+
+    def self.decode_numeric(bytes : Bytes, offset : Int32, comp_type : Int32, normalized : Bool) : Float64
+      case comp_type
+      when FLOAT
+        IO::ByteFormat::LittleEndian.decode(Float32, bytes[offset, 4]).to_f64
+      when UNSIGNED_BYTE
+        v = bytes[offset].to_f64
+        normalized ? (v / 255.0) : v
+      when BYTE
+        v = bytes[offset].to_i8!.to_f64
+        normalized ? ::Math.max(v / 127.0, -1.0) : v
+      when UNSIGNED_SHORT
+        v = IO::ByteFormat::LittleEndian.decode(UInt16, bytes[offset, 2]).to_f64
+        normalized ? (v / 65535.0) : v
+      when SHORT
+        v = IO::ByteFormat::LittleEndian.decode(Int16, bytes[offset, 2]).to_f64
+        normalized ? ::Math.max(v / 32767.0, -1.0) : v
+      when UNSIGNED_INT
+        IO::ByteFormat::LittleEndian.decode(UInt32, bytes[offset, 4]).to_f64
+      else
+        0.0
       end
     end
   end

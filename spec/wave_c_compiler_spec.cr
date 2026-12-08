@@ -44,12 +44,12 @@ describe "Wave C compiler transforms (collider, instance, scene, skin)" do
       bin = io.to_slice
 
       gltf = {
-        asset:       {version: "2.0"},
-        scene:       0,
-        scenes:      [{nodes: [0]}],
-        nodes:       [{mesh: 0, name: "Crate"}],
-        meshes:      [{name: "CrateMesh", primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
-        accessors:   [
+        asset:     {version: "2.0"},
+        scene:     0,
+        scenes:    [{nodes: [0]}],
+        nodes:     [{mesh: 0, name: "Crate"}],
+        meshes:    [{name: "CrateMesh", primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
+        accessors: [
           {bufferView: 0, componentType: 5126, count: verts.size, type: "VEC3", min: [-1.0, -1.0, -1.0], max: [1.0, 2.0, 1.0]},
           {bufferView: 1, componentType: 5123, count: idx.size, type: "SCALAR"},
         ],
@@ -101,10 +101,10 @@ describe "Wave C compiler transforms (collider, instance, scene, skin)" do
       bin = io.to_slice
 
       gltf = {
-        asset:       {version: "2.0"},
-        scene:       0,
-        scenes:      [{nodes: [0, 1, 2, 3]}],
-        nodes:       [
+        asset:  {version: "2.0"},
+        scene:  0,
+        scenes: [{nodes: [0, 1, 2, 3]}],
+        nodes:  [
           {mesh: 0, name: "Bolt_0", translation: [0.0, 0.0, 0.0]},
           {mesh: 0, name: "Bolt_1", translation: [3.0, 0.0, 0.0]},
           {mesh: 1, name: "Bolt_2", translation: [6.0, 1.0, 0.0]},
@@ -157,15 +157,15 @@ describe "Wave C compiler transforms (collider, instance, scene, skin)" do
       bin = io.to_slice
 
       gltf = {
-        asset:       {version: "2.0"},
-        scene:       0,
-        scenes:      [{nodes: [0]}],
-        nodes:       [
+        asset:  {version: "2.0"},
+        scene:  0,
+        scenes: [{nodes: [0]}],
+        nodes:  [
           {name: "EmptyWrapper_001", children: [1], translation: [10.0, 0.0, 0.0]},
           {name: "Wing_001", mesh: 0, scale: [-1.0, 1.0, 1.0]},
         ],
-        meshes:      [{name: "TriMesh", primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
-        accessors:   [
+        meshes:    [{name: "TriMesh", primitives: [{attributes: {POSITION: 0}, indices: 1}]}],
+        accessors: [
           {bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [100.0, 100.0, 0.0], max: [300.0, 300.0, 0.0]},
           {bufferView: 1, componentType: 5123, count: 3, type: "SCALAR"},
         ],

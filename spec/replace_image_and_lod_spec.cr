@@ -1,10 +1,7 @@
 require "./spec_helper"
 
 private def make_solid_png(width : Int32, height : Int32, r : UInt8 = 40_u8, g : UInt8 = 120_u8, b : UInt8 = 220_u8) : Bytes
-  img = CrImage.rgba(width, height, CrImage::Color.rgb(r, g, b))
-  io = IO::Memory.new
-  CrImage::PNG.write(io, img)
-  io.to_slice
+  FacetFixtures.make_solid_png(width, height, r, g, b)
 end
 
 private def make_textured_grid_glb(tex_width : Int32 = 64, tex_height : Int32 = 64) : Bytes
@@ -265,6 +262,92 @@ describe Facet::Transforms::Lod do
       rc3 = Facet::CLI.run(["join", src_glb, "-o", joined, "--preserve-prefix", "Variant_", "--json"], stdout, stderr)
       rc3.should eq(0)
       stderr.to_s.should be_empty
+    end
+  end
+
+  it "deep-clones Documents, inspects external_dependencies, and generates simplified LODs from unquantized Document state" do
+    FacetFixtures.with_temp_dir do |dir|
+      # 1. External dependencies helper on .gltf (ignores data URIs)
+      bin_path = File.join(dir, "mesh.bin")
+      File.write(bin_path, "dummy-bin")
+      png_path = File.join(dir, "albedo.png")
+      File.write(png_path, make_solid_png(16, 16))
+      gltf_path = File.join(dir, "scene.gltf")
+      File.write(gltf_path, {
+        "asset"   => {"version" => "2.0"},
+        "buffers" => [
+          {"uri" => "mesh.bin", "byteLength" => 9},
+          {"uri" => "data:application/octet-stream;base64,AAAA", "byteLength" => 3},
+        ],
+        "images" => [
+          {"uri" => "albedo.png"},
+          {"uri" => "data:image/png;base64,iVBORw0KGgo="},
+        ],
+      }.to_json)
+
+      deps = Facet.external_dependencies(gltf_path)
+      deps.should eq([File.expand_path(bin_path), File.expand_path(png_path)].sort!)
+
+      # 2. Document#deep_clone isolation + Optimize.apply + Lod.generate(doc) with quantize & compress
+      src_glb = File.join(dir, "ship.glb")
+      File.write(src_glb, make_textured_grid_glb(64, 64))
+
+      base_doc = Facet.load(src_glb, strict: true)
+      cloned = base_doc.deep_clone
+      cloned.root.nodes.not_nil![0].name = "MutatedNode"
+      base_doc.root.nodes.not_nil![0].name.should eq("GridShip")
+
+      prep_opts = Facet::Transforms::OptimizeOptions.new(
+        weld: true,
+        reorder: true,
+        resize_renormalize_normals: false,
+        quantize: false,
+        compress: false,
+        jobs: 1
+      )
+      Facet::Transforms::Optimize.apply(base_doc, prep_opts)
+
+      lod_dir = File.join(dir, "doc_lods")
+      lod_rep = Facet::Transforms::Lod.generate(
+        base_doc,
+        stem: "ship",
+        ext: ".glb",
+        options: Facet::Transforms::LodOptions.new(
+          tiers: Facet::Transforms::Lod.parse_tiers("0.5@32"),
+          error: 0.05,
+          weld: false,
+          max_texture_size: 16,
+          renormalize_normals: false,
+          quantize: true,
+          compress: true,
+          output_dir: lod_dir,
+          jobs: 1
+        )
+      )
+
+      lod_rep.tiers.size.should eq(1)
+      (lod_rep.tiers[0].triangles_after < lod_rep.input_triangles).should be_true
+      lod1_path = File.join(lod_dir, "ship_lod1.glb")
+      File.exists?(lod1_path).should be_true
+      insp1 = Facet.inspect(lod1_path)
+      insp1.extensions_required.should contain("EXT_meshopt_compression")
+      insp1.image_summaries[0].width.should eq(16)
+      Facet.check(lod1_path, Facet::Checker::CheckConfig.new(deep: true, strict: true)).passed?.should be_true
+
+      # Verify Optimize.apply with quantize/compress works independently on cloned doc
+      comp_doc = base_doc.deep_clone
+      comp_rep = Facet::Transforms::Optimize.apply(
+        comp_doc,
+        Facet::Transforms::OptimizeOptions.new(
+          resize_max_size: 32,
+          resize_renormalize_normals: false,
+          quantize: true,
+          compress: true,
+          jobs: 1
+        )
+      )
+      comp_rep.compress.should_not be_nil
+      comp_rep.resize.not_nil!.images[0].new_width.should eq(32)
     end
   end
 end

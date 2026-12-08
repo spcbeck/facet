@@ -72,9 +72,12 @@ module Facet
 
       getter total_files : Int32
       getter modified_files : Int32
+      getter modified_paths : Array(String) = [] of String
       getter compliant_files : Int32
       getter unknown_files : Int32
       getter unknown_paths : Array(String)
+      getter missing_asset_files : Int32 = 0
+      getter missing_asset_paths : Array(String) = [] of String
       getter by_kind : Hash(String, Int32)
       getter size_limits : Hash(String, Int32)
       getter changed_caps : Hash(String, Int32)
@@ -96,6 +99,9 @@ module Facet
         @orphans_removed : Int32,
         @orphan_bytes_freed : Int64,
         @duration_ms : Float64,
+        @modified_paths : Array(String) = [] of String,
+        @missing_asset_files : Int32 = 0,
+        @missing_asset_paths : Array(String) = [] of String,
       )
       end
     end
@@ -108,7 +114,7 @@ module Facet
       size_limit : Int32
 
     SKIP_DIRS          = Set{".git", ".godot", "builds", ".cache", "node_modules", ".shards"}
-    DEFAULT_EXTENSIONS = [".png.import"]
+    DEFAULT_EXTENSIONS = [".png.import", ".webp.import", ".jpg.import", ".jpeg.import"]
     ORM_REGEX          = /(?:^|_)orm(?:_|\.)/
     ORPHAN_REF_REGEX   = /res:\/\/\.godot\/imported\/[^"\s,\]]+/
 
@@ -149,18 +155,26 @@ module Facet
       end
 
       modified = 0
+      modified_paths = [] of String
       compliant = 0
       unknown = 0
       unknown_paths = [] of String
+      missing_assets = 0
+      missing_asset_paths = [] of String
       by_kind = Hash(String, Int32).new(0)
       size_limits = Hash(String, Int32).new(0)
       changed_caps = Hash(String, Int32).new(0)
 
       outcomes.each do |res|
         next if res.kind == "excluded" || res.kind == "ignore"
+        if res.kind == "missing_asset"
+          missing_assets += 1
+          missing_asset_paths << res.rel_path
+          next
+        end
         if res.unknown
           unknown += 1
-          unknown_paths << res.rel_path if unknown_paths.size < 50
+          unknown_paths << res.rel_path
           next
         end
         by_kind[res.kind] += 1
@@ -168,6 +182,7 @@ module Facet
         size_limits[cap_key] += 1
         if res.changed
           modified += 1
+          modified_paths << res.rel_path
           by_kind["#{res.kind}_changed"] += 1
           changed_caps[cap_key] += 1
         else
@@ -175,6 +190,10 @@ module Facet
           by_kind["#{res.kind}_ok"] += 1
         end
       end
+
+      modified_paths.sort!
+      unknown_paths.sort!
+      missing_asset_paths.sort!
 
       orphans_found = 0
       orphans_removed = 0
@@ -196,7 +215,10 @@ module Facet
         orphans_found: orphans_found,
         orphans_removed: orphans_removed,
         orphan_bytes_freed: orphan_bytes_freed,
-        duration_ms: duration_ms
+        duration_ms: duration_ms,
+        modified_paths: modified_paths,
+        missing_asset_files: missing_assets,
+        missing_asset_paths: missing_asset_paths
       )
     end
 
@@ -210,18 +232,24 @@ module Facet
       rel_posix = "/" + rel_no_slash.lstrip('/')
 
       if cfg && (global_ex = cfg.exclude)
-        if global_ex.any? { |pat| BudgetConfig.glob_match?(pat, rel_posix) }
+        if global_ex.any? { |pat| Glob.match?(pat, rel_posix) }
           return FileOutcome.new("excluded", false, false, rel_no_slash, 0)
         end
       end
 
       rule = resolve_rule(rel_posix, cfg)
       raw_kind = rule.kind
-      if raw_kind.nil?
-        return FileOutcome.new("unknown", false, true, rel_no_slash, 0)
-      end
       if raw_kind == "ignore"
         return FileOutcome.new("ignore", false, false, rel_no_slash, 0)
+      end
+
+      asset_path = imp_path.ends_with?(".import") ? imp_path[0...(imp_path.size - ".import".size)] : imp_path
+      unless File.file?(asset_path)
+        return FileOutcome.new("missing_asset", false, false, rel_no_slash, 0)
+      end
+
+      if raw_kind.nil?
+        return FileOutcome.new("unknown", false, true, rel_no_slash, 0)
       end
 
       bn_lower = File.basename(rel_posix).downcase
@@ -230,9 +258,6 @@ module Facet
                        else
                          raw_kind
                        end
-
-      asset_path = imp_path.ends_with?(".import") ? imp_path[0...(imp_path.size - ".import".size)] : imp_path
-      raise IOError.new("Missing asset file for import: #{asset_path}") unless File.file?(asset_path)
 
       targets, size_limit = compute_targets(effective_kind, bn_lower, asset_path, rule)
       orig = File.read(imp_path)
@@ -263,7 +288,7 @@ module Facet
         size_limit = 0
       else
         is_norm = (kind == "3d_normal")
-        is_orm = !is_norm && ORM_REGEX.matches?(bn_lower)
+        is_orm = (kind == "3d_orm") || (!is_norm && ORM_REGEX.matches?(bn_lower))
         cap = rule.max_size || 0
         if is_orm
           if orm_cap = rule.orm_max_size
@@ -404,7 +429,7 @@ module Facet
       if rules = cfg.rules
         rules.each do |r|
           if pat = r.match
-            if BudgetConfig.glob_match?(pat, rel_posix)
+            if Glob.match?(pat, rel_posix)
               apply_rule(merged, r)
             end
           end
@@ -470,16 +495,10 @@ module Facet
     end
 
     private def self.walk_imports(dir : String, suffixes : Array(String), found : Set(String)) : Nil
-      Dir.each_child(dir) do |entry|
-        next if entry.starts_with?('.') || SKIP_DIRS.includes?(entry)
-        full = File.join(dir, entry)
-        if File.directory?(full)
-          walk_imports(full, suffixes, found)
-        else
-          le = entry.downcase
-          if suffixes.any? { |sfx| le.ends_with?(sfx) }
-            found << full
-          end
+      FS.walk_dir(dir, skip_dirs: SKIP_DIRS, skip_dotfiles: true) do |full, entry|
+        le = entry.downcase
+        if suffixes.any? { |sfx| le.ends_with?(sfx) }
+          found << full
         end
       end
     end

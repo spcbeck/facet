@@ -41,9 +41,6 @@ module Facet
     end
 
     module MeshoptCompress
-      ARRAY_BUFFER         = 34962
-      ELEMENT_ARRAY_BUFFER = 34963
-
       def self.apply(doc : Document, options : CompressOptions = CompressOptions.new) : CompressReport
         if options.level < 0 || options.level > 3
           raise ValidationError.new("Meshopt compression level must be in range 0..3 (got #{options.level})")
@@ -54,8 +51,7 @@ module Facet
 
         Prune.apply(doc)
 
-        before_insp = Inspector.inspect(doc)
-        geom_before = before_insp.byte_breakdown.geometry_bytes
+        geom_before = DocumentMetrics.geometry_bytes(doc)
         bytes_before = GraphRefs.document_payload_bytes(doc)
 
         quant_rep : QuantizeReport? = nil
@@ -74,12 +70,11 @@ module Facet
         accessors = root.accessors
         views = root.buffer_views
         if meshes.nil? || meshes.empty? || accessors.nil? || accessors.empty? || views.nil?
-          after_insp = Inspector.inspect(doc)
           return CompressReport.new(
             views_compressed: 0,
             quantize: quant_rep,
             geometry_bytes_before: geom_before,
-            geometry_bytes_after: after_insp.byte_breakdown.geometry_bytes,
+            geometry_bytes_after: DocumentMetrics.geometry_bytes(doc),
             bytes_before: bytes_before,
             bytes_after: GraphRefs.document_payload_bytes(doc)
           )
@@ -116,7 +111,7 @@ module Facet
           bv_idx = acc.buffer_view
           next unless bv_idx && bv_idx >= 0 && bv_idx < views.size
           old_bv = views[bv_idx]
-          next if old_bv.extensions.try(&.has_key?("EXT_meshopt_compression"))
+          next if Schema::Extensions.meshopt_view?(old_bv)
 
           comp_count = begin
             AccessorView.type_component_count(acc.type)
@@ -186,27 +181,25 @@ module Facet
           new_buf_idx = new_buffers.size
           new_buffers << comp_slice.as(Bytes?)
 
-          ext_obj = {
-            "buffer"     => JSON::Any.new(new_buf_idx.to_i64),
-            "byteOffset" => JSON::Any.new(0_i64),
-            "byteLength" => JSON::Any.new(comp_size),
-            "byteStride" => JSON::Any.new(stride.to_i64),
-            "count"      => JSON::Any.new(acc.count.to_i64),
-            "mode"       => JSON::Any.new("ATTRIBUTES"),
-          }
-          ext_obj["filter"] = JSON::Any.new(filter_name) if filter_name
+          m_ext = Schema::Extensions::MeshoptCompression.new(
+            buffer: new_buf_idx,
+            byte_offset: 0,
+            byte_length: comp_size.to_i32,
+            byte_stride: stride,
+            count: acc.count,
+            mode: "ATTRIBUTES",
+            filter: filter_name
+          )
 
-          bv_ext = Hash(String, JSON::Any).new
-          bv_ext["EXT_meshopt_compression"] = JSON::Any.new(ext_obj)
-
-          views << Schema::BufferView.new(
+          bv = Schema::BufferView.new(
             buffer: 1,
             byte_offset: 0,
             byte_length: raw_bytes.size,
             byte_stride: stride,
-            target: ARRAY_BUFFER,
-            extensions: bv_ext
+            target: AccessorView::ARRAY_BUFFER
           )
+          Schema::Extensions.set_meshopt!(bv, m_ext)
+          views << bv
           acc.buffer_view = views.size - 1
           acc.byte_offset = 0
           acc.min = nil if filter_name
@@ -222,7 +215,7 @@ module Facet
           bv_idx = acc.buffer_view
           next unless bv_idx && bv_idx >= 0 && bv_idx < views.size
           old_bv = views[bv_idx]
-          next if old_bv.extensions.try(&.has_key?("EXT_meshopt_compression"))
+          next if Schema::Extensions.meshopt_view?(old_bv)
 
           aview = doc.accessor_view(acc_idx)
           next unless aview
@@ -267,23 +260,23 @@ module Facet
           new_buf_idx = new_buffers.size
           new_buffers << comp_slice.as(Bytes?)
 
-          bv_ext = Hash(String, JSON::Any).new
-          bv_ext["EXT_meshopt_compression"] = JSON::Any.new({
-            "buffer"     => JSON::Any.new(new_buf_idx.to_i64),
-            "byteOffset" => JSON::Any.new(0_i64),
-            "byteLength" => JSON::Any.new(comp_size),
-            "byteStride" => JSON::Any.new(idx_stride.to_i64),
-            "count"      => JSON::Any.new(acc.count.to_i64),
-            "mode"       => JSON::Any.new(mode),
-          })
+          m_ext = Schema::Extensions::MeshoptCompression.new(
+            buffer: new_buf_idx,
+            byte_offset: 0,
+            byte_length: comp_size.to_i32,
+            byte_stride: idx_stride,
+            count: acc.count,
+            mode: mode
+          )
 
-          views << Schema::BufferView.new(
+          bv = Schema::BufferView.new(
             buffer: 1,
             byte_offset: 0,
             byte_length: raw_byte_len,
-            target: ELEMENT_ARRAY_BUFFER,
-            extensions: bv_ext
+            target: AccessorView::ELEMENT_ARRAY_BUFFER
           )
+          Schema::Extensions.set_meshopt!(bv, m_ext)
+          views << bv
           acc.buffer_view = views.size - 1
           acc.byte_offset = 0
           views_compressed += 1
@@ -291,19 +284,15 @@ module Facet
 
         if views_compressed > 0
           doc.buffers = new_buffers
-          used = root.extensions_used ||= [] of String
-          used << "EXT_meshopt_compression" unless used.includes?("EXT_meshopt_compression")
-          req = root.extensions_required ||= [] of String
-          req << "EXT_meshopt_compression" unless req.includes?("EXT_meshopt_compression")
+          Schema::Extensions.ensure_extension_used!(root, Schema::Extensions::EXT_MESHOPT, required: true)
           Prune.apply(doc)
         end
 
-        after_insp = Inspector.inspect(doc)
         CompressReport.new(
           views_compressed: views_compressed,
           quantize: quant_rep,
           geometry_bytes_before: geom_before,
-          geometry_bytes_after: after_insp.byte_breakdown.geometry_bytes,
+          geometry_bytes_after: DocumentMetrics.geometry_bytes(doc),
           bytes_before: bytes_before,
           bytes_after: GraphRefs.document_payload_bytes(doc)
         )

@@ -1,11 +1,26 @@
 #!/usr/bin/env sh
 set -eu
 
+FORCE=0
+if [ "${1:-}" = "--force" ]; then
+  FORCE=1
+fi
+
+SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 EXT_DIR="$(cd "$(dirname "$0")" && pwd)/basisu"
 CC="${CC:-$(command -v clang || command -v gcc || command -v cc)}"
 CXX="${CXX:-$(command -v clang++ || command -v c++ || echo g++)}"
 
 cd "$EXT_DIR"
+
+if [ "$FORCE" -eq 0 ] && [ -f libfacet_basisu.a ]; then
+  NEWER="$(find . "$SCRIPT_PATH" \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.inl' -o -name '*.inc' -o -name 'build_basisu.sh' \) -newer libfacet_basisu.a 2>/dev/null || true)"
+  if [ -z "$NEWER" ]; then
+    echo "Up to date: $EXT_DIR/libfacet_basisu.a"
+    exit 0
+  fi
+fi
+
 rm -f ./*.o ./encoder/*.o ./transcoder/*.o ./zstd/*.o ./libfacet_basisu.a
 
 COMMON_DEFS="-DBASISU_SUPPORT_SSE=0 -DBASISU_SUPPORT_ASTCENC=0 -DBASISU_DISABLE_ANDROID_ASTC_DECOMP=1 -DBASISD_SUPPORT_KTX2_ZSTD=1"

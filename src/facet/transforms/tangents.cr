@@ -159,17 +159,13 @@ module Facet
               IO::ByteFormat::LittleEndian.encode(w_sign, out_bytes[base + 12, 4])
             end
 
-            buf_idx = doc.buffers.size
-            doc.buffers << out_bytes.as(Bytes?)
-            views << Schema::BufferView.new(buffer: buf_idx, byte_offset: 0, byte_length: out_bytes.size, target: 34962)
-            accessors << Schema::Accessor.new(
-              buffer_view: views.size - 1,
-              byte_offset: 0,
-              component_type: AccessorView::FLOAT,
-              count: vcount,
-              type: "VEC4"
+            prim.attributes["TANGENT"] = doc.append_accessor(
+              out_bytes,
+              AccessorView::FLOAT,
+              vcount,
+              "VEC4",
+              target: AccessorView::ARRAY_BUFFER
             )
-            prim.attributes["TANGENT"] = accessors.size - 1
             primitives_updated += 1
             vertices_updated += vcount.to_i64
           end

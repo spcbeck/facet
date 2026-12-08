@@ -168,12 +168,12 @@ module Facet
         if materials_kept
           materials_kept.each do |mat|
             if pbr = mat.pbr_metallic_roughness
-              remap_tex_info(pbr.base_color_texture, tex_map)
-              remap_tex_info(pbr.metallic_roughness_texture, tex_map)
+              GraphRefs.remap_tex_info(pbr.base_color_texture, tex_map)
+              GraphRefs.remap_tex_info(pbr.metallic_roughness_texture, tex_map)
             end
-            remap_tex_info(mat.normal_texture, tex_map)
-            remap_tex_info(mat.occlusion_texture, tex_map)
-            remap_tex_info(mat.emissive_texture, tex_map)
+            GraphRefs.remap_tex_info(mat.normal_texture, tex_map)
+            GraphRefs.remap_tex_info(mat.occlusion_texture, tex_map)
+            GraphRefs.remap_tex_info(mat.emissive_texture, tex_map)
             GraphRefs.remap_material_extension_textures(mat.extensions, tex_map)
           end
         end
@@ -368,7 +368,7 @@ module Facet
         exts.each_key { |k| out_set << k }
       end
 
-      private def self.collect_tex_exts(info, out_set : Set(String)) : Nil
+      private def self.collect_tex_exts(info : Schema::TextureRef?, out_set : Set(String)) : Nil
         return unless info
         collect_exts(info.extensions, out_set)
       end
@@ -386,13 +386,6 @@ module Facet
         end
         removed = items.size - kept.size
         {kept.empty? ? nil : kept, remap, removed}
-      end
-
-      private def self.remap_tex_info(info, tex_map : Hash(Int32, Int32)) : Nil
-        return unless info
-        if mapped = tex_map[info.index]?
-          info.index = mapped
-        end
       end
     end
   end

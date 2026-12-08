@@ -180,61 +180,16 @@ module Facet
 
         textures.each do |tex|
           matches_std = tex.source == img_idx
-          matches_webp = ext_source(tex, "EXT_texture_webp") == img_idx
-          matches_ktx2 = ext_source(tex, "KHR_texture_basisu") == img_idx
+          matches_webp = Schema::Extensions.texture_extension_source(tex, Schema::Extensions::EXT_TEXTURE_WEBP) == img_idx
+          matches_ktx2 = Schema::Extensions.texture_extension_source(tex, Schema::Extensions::KHR_TEXTURE_BASISU) == img_idx
           next unless matches_std || matches_webp || matches_ktx2
 
-          case mime
-          when "image/webp"
-            ext = tex.extensions ||= Hash(String, JSON::Any).new
-            ext["EXT_texture_webp"] = JSON::Any.new({"source" => JSON::Any.new(img_idx.to_i64)})
-            ext.delete("KHR_texture_basisu")
-            tex.source = nil
-            ensure_extension_used(root, "EXT_texture_webp")
-          when "image/ktx2"
-            ext = tex.extensions ||= Hash(String, JSON::Any).new
-            ext["KHR_texture_basisu"] = JSON::Any.new({"source" => JSON::Any.new(img_idx.to_i64)})
-            ext.delete("EXT_texture_webp")
-            tex.source = nil
-            ensure_extension_used(root, "KHR_texture_basisu")
-          else
-            if ext = tex.extensions
-              ext.delete("EXT_texture_webp")
-              ext.delete("KHR_texture_basisu")
-              tex.extensions = nil if ext.empty?
-            end
-            tex.source = img_idx
-          end
+          Schema::Extensions.set_texture_mime_extension!(tex, img_idx, mime)
         end
-      end
-
-      private def self.ext_source(tex : Schema::Texture, ext_name : String) : Int32?
-        ext = tex.extensions
-        return nil unless ext
-        entry = ext[ext_name]?
-        return nil unless entry
-        entry.as_h?.try(&.["source"]?.try(&.as_i64?.try(&.to_i32)))
-      end
-
-      private def self.ensure_extension_used(root : Schema::Root, ext_name : String) : Nil
-        used = root.extensions_used ||= [] of String
-        used << ext_name unless used.includes?(ext_name)
       end
 
       private def self.cleanup_unused_image_extensions(root : Schema::Root) : Nil
-        textures = root.textures || [] of Schema::Texture
-        {"EXT_texture_webp", "KHR_texture_basisu"}.each do |ext_name|
-          still_used = textures.any? { |tex| !ext_source(tex, ext_name).nil? }
-          next if still_used
-          if used = root.extensions_used
-            used.delete(ext_name)
-            root.extensions_used = nil if used.empty?
-          end
-          if req = root.extensions_required
-            req.delete(ext_name)
-            root.extensions_required = nil if req.empty?
-          end
-        end
+        Schema::Extensions.sync_root_texture_extensions!(root, mark_basisu_required: false)
       end
     end
   end

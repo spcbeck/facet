@@ -36,12 +36,14 @@ module Facet
       getter resize_normal_max_size : Int32?
       getter resize_orm_max_size : Int32?
       getter resize_emissive_max_size : Int32?
+      getter? resize_renormalize_normals : Bool
       getter? normalize : Bool
       getter? normalize_center : Bool
       getter? normalize_ground : Bool
       getter normalize_scale_to : Float64?
       getter? quantize : Bool
       getter? compress : Bool
+      getter jobs : Int32?
 
       def initialize(
         @dedup : Bool = true,
@@ -77,12 +79,14 @@ module Facet
         @resize_normal_max_size : Int32? = nil,
         @resize_orm_max_size : Int32? = nil,
         @resize_emissive_max_size : Int32? = nil,
+        @resize_renormalize_normals : Bool = true,
         @normalize : Bool = false,
         @normalize_center : Bool = true,
         @normalize_ground : Bool = false,
         @normalize_scale_to : Float64? = nil,
         @quantize : Bool = false,
         @compress : Bool = false,
+        @jobs : Int32? = nil,
       )
       end
 
@@ -96,8 +100,9 @@ module Facet
           @strip_default_extensions, @resize_max_size, @resize_format, @resize_quality,
           @resize_filter, @resize_pow2, @resize_lossless, @resize_lossless_data,
           @resize_ktx2_mode, @resize_color_max_size, @resize_normal_max_size,
-          @resize_orm_max_size, @resize_emissive_max_size, @normalize, @normalize_center,
-          @normalize_ground, @normalize_scale_to, @quantize, @compress,
+          @resize_orm_max_size, @resize_emissive_max_size, @resize_renormalize_normals,
+          @normalize, @normalize_center, @normalize_ground, @normalize_scale_to,
+          @quantize, @compress,
         }.to_s
       end
     end
@@ -207,14 +212,54 @@ module Facet
                   compress: cached.compress,
                   prune: cached.prune
                 )
-              rescue
+              rescue JSON::Error
               end
             end
           end
         end
 
         doc = Document.load(input_path, strict: true)
-        input_bytes = File.size(input_path).to_i64
+        file_bytes = File.size(input_path).to_i64
+        in_memory_rep = apply(doc, options, input_label: input_path, output_label: output_path, input_bytes: file_bytes)
+
+        output_bytes = Packer.save_document(doc, output_path)
+        saved_bytes = file_bytes - output_bytes
+        saved_percent = file_bytes > 0 ? ((saved_bytes.to_f64 / file_bytes.to_f64) * 100.0).round(2) : 0.0
+
+        rep = OptimizeReport.new(
+          input: input_path,
+          output: output_path,
+          input_bytes: file_bytes,
+          output_bytes: output_bytes,
+          saved_bytes: saved_bytes,
+          saved_percent: saved_percent,
+          dedup: in_memory_rep.dedup,
+          join: in_memory_rep.join,
+          weld: in_memory_rep.weld,
+          simplify: in_memory_rep.simplify,
+          tangents: in_memory_rep.tangents,
+          reorder: in_memory_rep.reorder,
+          anim: in_memory_rep.anim,
+          resize: in_memory_rep.resize,
+          normalize: in_memory_rep.normalize,
+          quantize: in_memory_rep.quantize,
+          compress: in_memory_rep.compress,
+          prune: in_memory_rep.prune
+        )
+        if (cdir = cache_dir) && (ck = cache_key)
+          Cache.store_artifact(cdir, ck, output_path, rep.to_json)
+        end
+        rep
+      end
+
+      def self.apply(
+        doc : Document,
+        options : OptimizeOptions = OptimizeOptions.new,
+        input_label : String = "",
+        output_label : String = "",
+        input_bytes : Int64? = nil,
+      ) : OptimizeReport
+        bytes_before = input_bytes || GraphRefs.document_payload_bytes(doc)
 
         dedup_rep : DedupReport? = nil
         join_rep : JoinReport? = nil
@@ -292,10 +337,12 @@ module Facet
               lossless: options.resize_lossless?,
               lossless_data: options.resize_lossless_data?,
               ktx2_mode: options.resize_ktx2_mode,
+              renormalize_normals: options.resize_renormalize_normals?,
               color_max_size: options.resize_color_max_size,
               normal_max_size: options.resize_normal_max_size,
               orm_max_size: options.resize_orm_max_size,
-              emissive_max_size: options.resize_emissive_max_size
+              emissive_max_size: options.resize_emissive_max_size,
+              jobs: options.jobs
             )
           )
         end
@@ -334,7 +381,7 @@ module Facet
             animations_removed: 0,
             skins_removed: 0,
             cameras_removed: 0,
-            bytes_before: input_bytes,
+            bytes_before: bytes_before,
             bytes_after: GraphRefs.document_payload_bytes(doc),
             extensions_stripped: ext_count
           )
@@ -347,15 +394,15 @@ module Facet
           quant_rep = Quantize.apply(doc)
         end
 
-        output_bytes = Packer.save_document(doc, output_path)
-        saved_bytes = input_bytes - output_bytes
-        saved_percent = input_bytes > 0 ? ((saved_bytes.to_f64 / input_bytes.to_f64) * 100.0).round(2) : 0.0
+        after_bytes = GraphRefs.document_payload_bytes(doc)
+        saved_bytes = bytes_before - after_bytes
+        saved_percent = bytes_before > 0 ? ((saved_bytes.to_f64 / bytes_before.to_f64) * 100.0).round(2) : 0.0
 
-        rep = OptimizeReport.new(
-          input: input_path,
-          output: output_path,
-          input_bytes: input_bytes,
-          output_bytes: output_bytes,
+        OptimizeReport.new(
+          input: input_label,
+          output: output_label,
+          input_bytes: bytes_before,
+          output_bytes: after_bytes,
           saved_bytes: saved_bytes,
           saved_percent: saved_percent,
           dedup: dedup_rep,
@@ -371,10 +418,6 @@ module Facet
           compress: comp_rep,
           prune: prune_rep
         )
-        if (cdir = cache_dir) && (ck = cache_key)
-          Cache.store_artifact(cdir, ck, output_path, rep.to_json)
-        end
-        rep
       end
 
       def self.run_batch(

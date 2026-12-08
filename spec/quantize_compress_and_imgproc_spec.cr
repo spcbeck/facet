@@ -1,21 +1,20 @@
 require "./spec_helper"
 
 private def make_textured_png(width : Int32, height : Int32, seed_offset : Int32 = 0) : Bytes
-  img = CrImage::RGBA.new(CrImage.rect(0, 0, width, height))
+  buf = Bytes.new(width * height * 4)
   (0...height).each do |y|
     (0...width).each do |x|
       v1 = (::Math.sin((x + seed_offset) * 0.23) * ::Math.cos((y + seed_offset) * 0.19) * 90.0 + 128.0).to_i
       v2 = (::Math.sin((x * 0.13 + y * 0.29 + seed_offset)) * 80.0 + 128.0).to_i
       n = (((x * 197 + y * 313 + seed_offset * 419) ^ ((x &* 37) + (y &* 59))) & 0x3F)
-      r = (v1 + n).clamp(0, 255).to_u8
-      g = (v2 + (n // 2)).clamp(0, 255).to_u8
-      b = (((v1 + v2) // 2) + (63 - n)).clamp(0, 255).to_u8
-      img.set(x, y, CrImage::Color::RGBA.new(r, g, b, 255_u8))
+      off = (y * width + x) * 4
+      buf[off] = (v1 + n).clamp(0, 255).to_u8
+      buf[off + 1] = (v2 + (n // 2)).clamp(0, 255).to_u8
+      buf[off + 2] = (((v1 + v2) // 2) + (63 - n)).clamp(0, 255).to_u8
+      buf[off + 3] = 255_u8
     end
   end
-  io = IO::Memory.new
-  CrImage::PNG.write(io, img)
-  io.to_slice
+  Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf, width, height))
 end
 
 private def make_rich_mesh_glb(tex_width : Int32 = 64, tex_height : Int32 = 64) : Bytes
@@ -266,7 +265,7 @@ describe "NativeImage, Quantize, and MeshoptCompress" do
       pos_acc.component_type.should eq(Facet::AccessorView::UNSIGNED_SHORT)
       norm_acc = q_doc.root.accessors.not_nil![static_mesh.primitives[0].attributes["NORMAL"]]
       norm_acc.component_type.should eq(Facet::AccessorView::BYTE)
-      norm_acc.normalized.should eq(true)
+      norm_acc.normalized.should be_true
 
       # Animated & parent socket nodes keep original transforms
       anim_node = q_doc.root.nodes.not_nil![1]

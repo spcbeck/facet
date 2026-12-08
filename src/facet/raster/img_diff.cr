@@ -250,18 +250,18 @@ module Facet
         width: w,
         height: h,
         resized: resized,
-        ssim: round_n(ssim, 4),
-        fg_ssim: round_n(fg_ssim, 4),
-        psnr_db: round_n(psnr_val, 2),
-        mae: round_n(mae_val, 2),
-        fg_mae: round_n(fg_mae_val, 2),
-        rmse: round_n(rmse_val, 2),
+        ssim: Format.round(ssim, 4),
+        fg_ssim: Format.round(fg_ssim, 4),
+        psnr_db: Format.round(psnr_val, 2),
+        mae: Format.round(mae_val, 2),
+        fg_mae: Format.round(fg_mae_val, 2),
+        rmse: Format.round(rmse_val, 2),
         total_pixels: n_pix,
         changed_pixels: changed_pixels,
-        changed_percent: round_n(changed_pct, 2),
+        changed_percent: Format.round(changed_pct, 2),
         fg_pixels: fg_pixels,
         fg_changed_pixels: fg_changed_pixels,
-        fg_changed_percent: round_n(fg_changed_pct, 2),
+        fg_changed_percent: Format.round(fg_changed_pct, 2),
         max_delta: max_delta,
         pixel_threshold: thresh,
         passed: failures.empty?,
@@ -431,12 +431,6 @@ module Facet
         u = (t - 0.66) / 0.34
         {255.0, 225.0 - u * 180.0, 40.0 + u * 55.0}
       end
-    end
-
-    private def self.round_n(val : Float64, digits : Int32) : Float64
-      return 0.0 unless val.finite?
-      scale = 10.0 ** digits
-      (val * scale).round / scale
     end
   end
 end

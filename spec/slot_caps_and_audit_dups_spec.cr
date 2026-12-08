@@ -1,18 +1,7 @@
 require "./spec_helper"
 
 private def make_slot_png(width : Int32, height : Int32, seed : Int32 = 0) : Bytes
-  img = CrImage::RGBA.new(CrImage.rect(0, 0, width, height))
-  (0...height).each do |y|
-    (0...width).each do |x|
-      r = ((x * 5 + y * 3 + seed * 17) % 256).to_u8
-      g = ((x * 7 + y * 11 + seed * 29) % 256).to_u8
-      b = ((x * 13 + y * 19 + seed * 43) % 256).to_u8
-      img.set(x, y, CrImage::Color::RGBA.new(r, g, b, 255_u8))
-    end
-  end
-  io = IO::Memory.new
-  CrImage::PNG.write(io, img)
-  io.to_slice
+  FacetFixtures.make_pattern_png(width, height, seed)
 end
 
 private def make_3tex_glb(seed_base : Int32 = 1) : Bytes

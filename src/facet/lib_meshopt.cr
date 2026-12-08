@@ -130,32 +130,6 @@ module Facet
       bits : Int32,
       data : LibC::Float*,
     ) : Void
-
-    fun meshopt_encodeFilterQuat(
-      destination : Void*,
-      count : LibC::SizeT,
-      stride : LibC::SizeT,
-      bits : Int32,
-      data : LibC::Float*,
-    ) : Void
-
-    enum EncodeExpMode : Int32
-      Separate        = 0
-      SharedVector    = 1
-      SharedComponent = 2
-      Clamped         = 3
-    end
-
-    fun meshopt_encodeFilterExp(
-      destination : Void*,
-      count : LibC::SizeT,
-      stride : LibC::SizeT,
-      bits : Int32,
-      data : LibC::Float*,
-      mode : EncodeExpMode,
-    ) : Void
-
-    fun meshopt_quantizeHalf(v : LibC::Float) : UInt16
   end
 
   alias LibMeshopt = LibCppNative

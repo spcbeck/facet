@@ -1,4 +1,3 @@
-require "crimage"
 require "json"
 
 module Facet
@@ -17,6 +16,7 @@ module Facet
       getter normal_max_size : Int32?
       getter orm_max_size : Int32?
       getter emissive_max_size : Int32?
+      getter jobs : Int32?
 
       def initialize(
         @max_size : Int32? = nil,
@@ -32,6 +32,7 @@ module Facet
         @normal_max_size : Int32? = nil,
         @orm_max_size : Int32? = nil,
         @emissive_max_size : Int32? = nil,
+        @jobs : Int32? = nil,
       )
       end
     end
@@ -177,8 +178,9 @@ module Facet
         end
 
         # 2. Decode / resize / encode across worker pool (guarded against nested pools)
-        ktx2_threads = tasks.size > 1 ? 1 : 4
-        encoded_list = Parallel.map(tasks) do |task|
+        effective_jobs = options.jobs || Parallel.default_jobs
+        ktx2_threads = effective_jobs <= 1 ? 1 : (tasks.size > 1 ? 1 : {effective_jobs, 4}.min)
+        encoded_list = Parallel.map(tasks, jobs: effective_jobs) do |task|
           transform_image_bytes(
             raw: task.raw,
             old_mime: task.old_mime,
@@ -229,7 +231,7 @@ module Facet
           )
         end
 
-        results = results_by_idx.map(&.not_nil!)
+        results = results_by_idx.compact
         doc.buffers = new_buffers
         sync_texture_extensions(root, converted_image_mimes)
 
@@ -248,22 +250,18 @@ module Facet
 
       private def self.validate_options!(options : ResizeOptions) : Nil
         if fmt = options.format
-          norm_fmt = fmt.downcase
-          unless {"png", "jpeg", "jpg", "webp", "ktx2"}.includes?(norm_fmt)
-            raise ValidationError.new("Unsupported image output format '#{fmt}' (expected png, jpeg, webp, or ktx2)")
-          end
-          if norm_fmt == "ktx2" && !BasisU.available? && Process.find_executable("toktx").nil?
-            raise ValidationError.new("KTX2 encoding requires native BasisU support or 'toktx' (KTX-Software) on PATH")
+          parsed_fmt = ImageFormat.parse(fmt)
+          if parsed_fmt.ktx2? && !BasisU.available?
+            raise ValidationError.new("KTX2 encoding requires native BasisU support")
           end
         end
-        unless BasisU::VALID_MODES.includes?(options.ktx2_mode.downcase)
-          raise ValidationError.new("Unsupported ktx2_mode '#{options.ktx2_mode}' (expected auto, uastc, or etc1s)")
-        end
-        unless {"lanczos", "bilinear", "bicubic", "nearest"}.includes?(options.filter.downcase)
-          raise ValidationError.new("Unsupported resize filter '#{options.filter}' (expected lanczos, bilinear, bicubic, or nearest)")
-        end
+        Ktx2Mode.parse(options.ktx2_mode)
+        ResizeFilter.parse(options.filter)
         if options.quality < 1 || options.quality > 100
           raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
+        end
+        if j = options.jobs
+          raise ValidationError.new("Job count must be >= 1 (got #{j})") if j < 1
         end
         {
           {"color_max_size", options.color_max_size},
@@ -288,18 +286,7 @@ module Facet
 
       def self.target_mime(format : String?, old_mime : String) : String
         return old_mime unless format
-        case format.downcase
-        when "png"
-          "image/png"
-        when "jpeg", "jpg"
-          "image/jpeg"
-        when "webp"
-          "image/webp"
-        when "ktx2"
-          "image/ktx2"
-        else
-          old_mime
-        end
+        ImageFormat.parse(format).mime_type
       end
 
       def self.target_dimensions(w : Int32, h : Int32, max_size : Int32?, pow2 : Bool) : {Int32, Int32}
@@ -349,39 +336,33 @@ module Facet
         renormalize_normals : Bool = true,
         ktx2_threads : Int32 = 4,
       ) : Bytes
-        if decoded = NativeImage.decode_rgba(raw)
-          was_resized = (new_w != old_w || new_h != old_h)
-          resized = was_resized ? NativeImage.resize_rgba(decoded, new_w, new_h, filter) : decoded
-          if was_resized && is_normal && renormalize_normals
-            renormalize_rgba_normals!(resized.pixels)
-          end
-          return case new_mime
-          when "image/png"
-            NativeImage.encode_png(resized)
-          when "image/jpeg", "image/jpg"
-            NativeImage.encode_jpeg(resized, quality)
-          when "image/webp"
-            if webp = NativeImage.encode_webp(resized, quality: quality, lossless: lossless)
-              webp
-            else
-              encode_crimage_webp_rgba(resized)
-            end
-          when "image/ktx2"
-            if BasisU.available?
-              BasisU.encode_ktx2(resized, mode: ktx2_mode, is_data: is_data, quality: quality, threads: ktx2_threads)
-            else
-              png_bytes = NativeImage.encode_png(resized)
-              encode_ktx2_via_toktx(png_bytes, is_data: is_data)
-            end
-          else
-            raise ValidationError.new("Unsupported encode MIME type: #{new_mime}")
-          end
+        decoded = NativeImage.decode_rgba(raw)
+        unless decoded
+          hint = (old_mime == "image/webp" && !NativeImage.has_libwebp?) ? " (WebP decoding requires libwebp support)" : ""
+          raise ParseError.new("Failed to decode #{old_mime} image#{hint}")
         end
-
-        # Pure-Crystal fallback (e.g. WebP input without libwebp)
-        cr_decoded = decode_crimage(raw, old_mime)
-        cr_transformed = (new_w == old_w && new_h == old_h) ? cr_decoded : resize_crimage(cr_decoded, new_w, new_h, filter)
-        encode_crimage(cr_transformed, new_mime, quality, is_data: is_data, ktx2_mode: ktx2_mode, ktx2_threads: ktx2_threads)
+        was_resized = (new_w != old_w || new_h != old_h)
+        resized = was_resized ? NativeImage.resize_rgba(decoded, new_w, new_h, filter) : decoded
+        if was_resized && is_normal && renormalize_normals
+          renormalize_rgba_normals!(resized.pixels)
+        end
+        case new_mime
+        when "image/png"
+          NativeImage.encode_png(resized)
+        when "image/jpeg", "image/jpg"
+          NativeImage.encode_jpeg(resized, quality)
+        when "image/webp"
+          NativeImage.encode_webp(resized, quality: quality, lossless: lossless) ||
+            raise ValidationError.new("WebP encoding requires libwebp support")
+        when "image/ktx2"
+          if BasisU.available?
+            BasisU.encode_ktx2(resized, mode: ktx2_mode, is_data: is_data, quality: quality, threads: ktx2_threads)
+          else
+            raise ValidationError.new("KTX2 encoding requires native BasisU support")
+          end
+        else
+          raise ValidationError.new("Unsupported encode MIME type: #{new_mime}")
+        end
       end
 
       def self.renormalize_rgba_normals!(pixels : Bytes) : Nil
@@ -401,39 +382,6 @@ module Facet
           pixels[base] = ((ux * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round.to_u8
           pixels[base + 1] = ((uy * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round.to_u8
           pixels[base + 2] = ((uz * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round.to_u8
-        end
-      end
-
-      private def self.encode_crimage_webp_rgba(img : NativeImage::DecodedRGBA) : Bytes
-        cr_img = CrImage::RGBA.new(img.pixels, img.width * 4, CrImage.rect(0, 0, img.width, img.height))
-        io = IO::Memory.new
-        CrImage::WEBP.write(io, cr_img)
-        io.to_slice
-      end
-
-      private def self.encode_ktx2_via_toktx(png_bytes : Bytes, is_data : Bool) : Bytes
-        toktx = Process.find_executable("toktx")
-        raise ValidationError.new("KTX2 encoding requires 'toktx' on PATH") unless toktx
-
-        tmp_png = File.tempname("facet_ktx_in_", ".png")
-        tmp_ktx = File.tempname("facet_ktx_out_", ".ktx2")
-        begin
-          File.write(tmp_png, png_bytes)
-          args = ["--t2", "--genmipmap"]
-          if is_data
-            args << "--assign_oetf" << "linear" << "--encode" << "uastc" << "--uastc_quality" << "2" << "--zcmp" << "5"
-          else
-            args << "--assign_oetf" << "srgb" << "--encode" << "etc1s" << "--qlevel" << "128"
-          end
-          args << tmp_ktx << tmp_png
-          status = Process.run(toktx, args)
-          unless status.success?
-            raise ParseError.new("toktx failed with exit code #{status.exit_code}")
-          end
-          File.open(tmp_ktx, "rb") { |io| io.getb_to_end }
-        ensure
-          File.delete?(tmp_png)
-          File.delete?(tmp_ktx)
         end
       end
 
@@ -526,107 +474,15 @@ module Facet
         return unless textures
 
         textures.each do |tex|
-          img_idx = tex.source ||
-                    tex.extensions.try(&.["EXT_texture_webp"]?.try(&.as_h?.try(&.["source"]?.try(&.as_i64?.try(&.to_i32))))) ||
-                    tex.extensions.try(&.["KHR_texture_basisu"]?.try(&.as_h?.try(&.["source"]?.try(&.as_i64?.try(&.to_i32)))))
+          img_idx = Schema::Extensions.texture_effective_source(tex)
           next unless img_idx
           new_mime = converted_mimes[img_idx]?
           next unless new_mime
 
-          case new_mime
-          when "image/webp"
-            ext = tex.extensions ||= Hash(String, JSON::Any).new
-            ext["EXT_texture_webp"] = JSON::Any.new({"source" => JSON::Any.new(img_idx.to_i64)})
-            ext.delete("KHR_texture_basisu")
-            tex.source = nil
-          when "image/ktx2"
-            ext = tex.extensions ||= Hash(String, JSON::Any).new
-            ext["KHR_texture_basisu"] = JSON::Any.new({"source" => JSON::Any.new(img_idx.to_i64)})
-            ext.delete("EXT_texture_webp")
-            tex.source = nil
-          else
-            if ext = tex.extensions
-              ext.delete("EXT_texture_webp")
-              ext.delete("KHR_texture_basisu")
-              tex.extensions = nil if ext.empty?
-            end
-            tex.source = img_idx
-          end
+          Schema::Extensions.set_texture_mime_extension!(tex, img_idx, new_mime)
         end
 
-        {"EXT_texture_webp", "KHR_texture_basisu"}.each do |ext_name|
-          any_tex = textures.any? do |tex|
-            tex.extensions.try(&.has_key?(ext_name)) || false
-          end
-          if any_tex
-            used = root.extensions_used ||= [] of String
-            used << ext_name unless used.includes?(ext_name)
-            if ext_name == "KHR_texture_basisu" && textures.any? { |tex| (tex.extensions.try(&.has_key?(ext_name)) || false) && tex.source.nil? }
-              req = root.extensions_required ||= [] of String
-              req << ext_name unless req.includes?(ext_name)
-            end
-          else
-            if used = root.extensions_used
-              used.delete(ext_name)
-              root.extensions_used = nil if used.empty?
-            end
-            if req = root.extensions_required
-              req.delete(ext_name)
-              root.extensions_required = nil if req.empty?
-            end
-          end
-        end
-      end
-
-      private def self.decode_crimage(bytes : Bytes, mime : String) : CrImage::Image
-        io = IO::Memory.new(bytes)
-        case mime
-        when "image/png"
-          CrImage::PNG.read(io)
-        when "image/jpeg", "image/jpg"
-          CrImage::JPEG.read(io)
-        when "image/webp"
-          CrImage::WEBP.read(io)
-        else
-          raise ValidationError.new("Unsupported decode MIME type: #{mime}")
-        end
-      rescue ex : CrImage::Error
-        raise ParseError.new("Failed to decode #{mime} image: #{ex.message}")
-      end
-
-      private def self.resize_crimage(img : CrImage::Image, w : Int32, h : Int32, filter : String) : CrImage::Image
-        case filter.downcase
-        when "nearest"
-          CrImage::Transform.resize_nearest(img, w, h)
-        when "bilinear"
-          CrImage::Transform.resize_bilinear(img, w, h)
-        when "bicubic"
-          CrImage::Transform.resize_bicubic(img, w, h)
-        else
-          CrImage::Transform.resize_lanczos(img, w, h)
-        end
-      end
-
-      private def self.encode_crimage(img : CrImage::Image, mime : String, quality : Int32, is_data : Bool, ktx2_mode : String = "auto", ktx2_threads : Int32 = 4) : Bytes
-        io = IO::Memory.new
-        case mime
-        when "image/png"
-          CrImage::PNG.write(io, img)
-        when "image/jpeg", "image/jpg"
-          CrImage::JPEG.write(io, img, quality)
-        when "image/webp"
-          CrImage::WEBP.write(io, img)
-        when "image/ktx2"
-          CrImage::PNG.write(io, img)
-          png_bytes = io.to_slice
-          if BasisU.available? && (decoded = NativeImage.decode_rgba(png_bytes))
-            return BasisU.encode_ktx2(decoded, mode: ktx2_mode, is_data: is_data, quality: quality, threads: ktx2_threads)
-          end
-          return encode_ktx2_via_toktx(png_bytes, is_data: is_data)
-        else
-          raise ValidationError.new("Unsupported encode MIME type: #{mime}")
-        end
-        io.to_slice
+        Schema::Extensions.sync_root_texture_extensions!(root)
       end
     end
   end

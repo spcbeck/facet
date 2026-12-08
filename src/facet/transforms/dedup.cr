@@ -51,12 +51,12 @@ module Facet
         if materials = root.materials
           materials.each do |mat|
             if pbr = mat.pbr_metallic_roughness
-              remap_tex_info(pbr.base_color_texture, tex_map)
-              remap_tex_info(pbr.metallic_roughness_texture, tex_map)
+              GraphRefs.remap_tex_info(pbr.base_color_texture, tex_map)
+              GraphRefs.remap_tex_info(pbr.metallic_roughness_texture, tex_map)
             end
-            remap_tex_info(mat.normal_texture, tex_map)
-            remap_tex_info(mat.occlusion_texture, tex_map)
-            remap_tex_info(mat.emissive_texture, tex_map)
+            GraphRefs.remap_tex_info(mat.normal_texture, tex_map)
+            GraphRefs.remap_tex_info(mat.occlusion_texture, tex_map)
+            GraphRefs.remap_tex_info(mat.emissive_texture, tex_map)
             GraphRefs.remap_material_extension_textures(mat.extensions, tex_map)
           end
         end
@@ -234,13 +234,6 @@ module Facet
         ext_json = acc.extensions ? acc.extensions.to_json : ""
         extras_json = acc.extras ? acc.extras.to_json : ""
         "#{acc.component_type}|#{acc.type}|#{acc.normalized == true}|#{acc.count}|#{ext_json}|#{extras_json}|#{data_hash}"
-      end
-
-      private def self.remap_tex_info(info, tex_map : Hash(Int32, Int32)) : Nil
-        return unless info
-        if mapped = tex_map[info.index]?
-          info.index = mapped
-        end
       end
     end
   end

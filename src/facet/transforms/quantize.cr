@@ -41,8 +41,6 @@ module Facet
     end
 
     module Quantize
-      ARRAY_BUFFER = 34962
-
       def self.apply(doc : Document, options : QuantizeOptions = QuantizeOptions.new) : QuantizeReport
         if options.position_bits < 10 || options.position_bits > 16
           raise ValidationError.new("Position quantization bits must be in range 10..16 (got #{options.position_bits})")
@@ -170,7 +168,7 @@ module Facet
             node = nodes[n_idx]
             node.skin.nil? &&
               node.weights.nil? &&
-              (node.children.nil? || node.children.not_nil!.empty?) &&
+              ((ch = node.children).nil? || ch.empty?) &&
               !animated_nodes.includes?(n_idx)
           end
           next unless nodes_safe
@@ -298,7 +296,7 @@ module Facet
               byte_offset: 0,
               byte_length: raw_slice.size,
               byte_stride: 8,
-              target: ARRAY_BUFFER
+              target: AccessorView::ARRAY_BUFFER
             )
 
             acc.buffer_view = views.size - 1
@@ -393,7 +391,7 @@ module Facet
           byte_offset: 0,
           byte_length: raw_slice.size,
           byte_stride: 4,
-          target: ARRAY_BUFFER
+          target: AccessorView::ARRAY_BUFFER
         )
 
         acc.buffer_view = views.size - 1
@@ -445,7 +443,7 @@ module Facet
           byte_offset: 0,
           byte_length: raw_slice.size,
           byte_stride: 4,
-          target: ARRAY_BUFFER
+          target: AccessorView::ARRAY_BUFFER
         )
 
         acc.buffer_view = views.size - 1
@@ -497,7 +495,7 @@ module Facet
           byte_offset: 0,
           byte_length: raw_slice.size,
           byte_stride: 4,
-          target: ARRAY_BUFFER
+          target: AccessorView::ARRAY_BUFFER
         )
 
         acc.buffer_view = views.size - 1

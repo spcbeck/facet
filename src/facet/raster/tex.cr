@@ -118,7 +118,7 @@ module Facet
 
     module Tex
       RASTER_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-      SKIP_DIRS   = Set{"node_modules", ".git", ".godot", ".shards"}
+      SKIP_DIRS   = FS::DEFAULT_SKIP_DIRS
       ORM_REGEX   = /(?:^|_)orm(?:_|\.)/
 
       def self.classify_role(path : String) : Symbol
@@ -137,7 +137,9 @@ module Facet
         paths.each do |path|
           raise IOError.new("Path not found: #{path}") unless File.exists?(path)
           if File.directory?(path)
-            walk_dir(path, found)
+            FS.walk_dir(path, skip_dirs: SKIP_DIRS, skip_dotfiles: true) do |full, entry|
+              found << full if RASTER_EXTS.includes?(File.extname(entry).downcase)
+            end
           elsif RASTER_EXTS.includes?(File.extname(path).downcase)
             found << path
           end
@@ -181,7 +183,7 @@ module Facet
                 bytes_after: cached.bytes_after,
                 changed: cached.changed?
               )
-            rescue
+            rescue JSON::Error
             end
           end
         end
@@ -412,20 +414,13 @@ module Facet
 
       private def self.validate_options!(options : TexOptions) : Nil
         if fmt = options.format
-          norm = fmt.downcase
-          unless {"png", "jpeg", "jpg", "webp", "ktx2"}.includes?(norm)
-            raise ValidationError.new("Unsupported image output format '#{fmt}' (expected png, jpeg, webp, or ktx2)")
-          end
-          if norm == "ktx2" && !BasisU.available? && Process.find_executable("toktx").nil?
-            raise ValidationError.new("KTX2 encoding requires native BasisU support or 'toktx' (KTX-Software) on PATH")
+          parsed_fmt = ImageFormat.parse(fmt)
+          if parsed_fmt.ktx2? && !BasisU.available?
+            raise ValidationError.new("KTX2 encoding requires native BasisU support")
           end
         end
-        unless BasisU::VALID_MODES.includes?(options.ktx2_mode.downcase)
-          raise ValidationError.new("Unsupported ktx2_mode '#{options.ktx2_mode}' (expected auto, uastc, or etc1s)")
-        end
-        unless {"lanczos", "bilinear", "bicubic", "nearest"}.includes?(options.filter.downcase)
-          raise ValidationError.new("Unsupported resize filter '#{options.filter}' (expected lanczos, bilinear, bicubic, or nearest)")
-        end
+        Ktx2Mode.parse(options.ktx2_mode)
+        ResizeFilter.parse(options.filter)
         if options.quality < 1 || options.quality > 100
           raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
         end
@@ -437,18 +432,6 @@ module Facet
         end
         if sw = options.swizzle
           TexOps.validate_swizzle!(sw)
-        end
-      end
-
-      private def self.walk_dir(dir : String, found : Set(String)) : Nil
-        Dir.each_child(dir) do |entry|
-          next if entry.starts_with?('.') || SKIP_DIRS.includes?(entry)
-          full = File.join(dir, entry)
-          if File.directory?(full)
-            walk_dir(full, found)
-          elsif RASTER_EXTS.includes?(File.extname(entry).downcase)
-            found << full
-          end
         end
       end
     end

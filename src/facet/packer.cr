@@ -94,7 +94,7 @@ module Facet
 
       doc.buffers.each_with_index do |buf, idx|
         next unless buf
-        pad_to_4(unified)
+        GLB.pad_to_4(unified)
         buffer_base_offsets[idx] = unified.size.to_i32
         unified.write(buf)
         buffers_merged += 1
@@ -105,7 +105,7 @@ module Facet
 
       if views = root.buffer_views
         views.each do |view|
-          if ext = view.extensions.try(&.["EXT_meshopt_compression"]?.try(&.as_h?))
+          if ext = view.extensions.try(&.[Schema::Extensions::EXT_MESHOPT]?.try(&.as_h?))
             has_meshopt = true
             src_buf = ext["buffer"]?.try(&.as_i64?.try(&.to_i32)) || 0
             base = (src_buf >= 0 && src_buf < buffer_base_offsets.size) ? buffer_base_offsets[src_buf] : 0
@@ -115,7 +115,7 @@ module Facet
             new_m["buffer"] = JSON::Any.new(0_i64)
             new_m["byteOffset"] = JSON::Any.new(comp_off.to_i64)
             v_ext = view.extensions ||= Hash(String, JSON::Any).new
-            v_ext["EXT_meshopt_compression"] = JSON::Any.new(new_m)
+            v_ext[Schema::Extensions::EXT_MESHOPT] = JSON::Any.new(new_m)
 
             view.buffer = 1
             v_end = (view.byte_offset || 0) + view.byte_length
@@ -140,7 +140,7 @@ module Facet
           next unless bytes
 
           info = ImageInfo.inspect(bytes, fallback_mime: img.mime_type)
-          pad_to_4(unified)
+          GLB.pad_to_4(unified)
           offset = unified.size.to_i32
           unified.write(bytes)
 
@@ -159,8 +159,7 @@ module Facet
 
       unified_bytes = unified.to_slice
       if has_meshopt
-        fallback_ext = Hash(String, JSON::Any).new
-        fallback_ext["EXT_meshopt_compression"] = JSON::Any.new({"fallback" => JSON::Any.new(true)})
+        fallback_ext = Schema::Extensions.meshopt_fallback_buffer_ext
         fallback_len = fallback_max_end > 0 ? fallback_max_end : 1
         root.buffers = [
           Schema::Buffer.new(byte_length: unified_bytes.size),
@@ -255,7 +254,7 @@ module Facet
           end
 
           raw = doc.buffer_view_bytes(old_idx)
-          pad_to_4(bin_mem)
+          GLB.pad_to_4(bin_mem)
           new_offset = bin_mem.size.to_i32
           if raw
             bin_mem.write(raw)
@@ -385,12 +384,6 @@ module Facet
         output_dir: output_dir,
         images: extracted
       )
-    end
-
-    private def self.pad_to_4(io : IO::Memory) : Nil
-      rem = io.size % 4
-      return if rem == 0
-      (4 - rem).times { io.write_byte(0x00_u8) }
     end
 
     private def self.unique_image_filename(

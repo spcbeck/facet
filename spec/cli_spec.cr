@@ -85,10 +85,7 @@ describe Facet::CLI do
 
   it "runs resize subcommand on a GLB with a real PNG texture" do
     FacetFixtures.with_temp_dir do |dir|
-      img = CrImage.rgba(32, 32, CrImage::Color.rgb(255, 0, 0))
-      io = IO::Memory.new
-      CrImage::PNG.write(io, img)
-      png = io.to_slice
+      png = FacetFixtures.make_solid_png(32, 32, 255_u8, 0_u8, 0_u8)
 
       bin = IO::Memory.new
       [0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32].each { |val| bin.write_bytes(val, IO::ByteFormat::LittleEndian) }
@@ -141,7 +138,7 @@ describe Facet::CLI do
     FacetFixtures.with_temp_dir do |dir|
       ao_path = File.join(dir, "ao.png")
       orm_path = File.join(dir, "orm.png")
-      CrImage::PNG.write(ao_path, CrImage.rgba(8, 8, CrImage::Color.rgb(200, 200, 200)))
+      File.write(ao_path, FacetFixtures.make_solid_png(8, 8, 200_u8, 200_u8, 200_u8))
 
       stdout = IO::Memory.new
       err = IO::Memory.new

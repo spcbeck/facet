@@ -89,11 +89,8 @@ module Facet
             cli_set << "deep" if options.deep?
             cli_set << "check_textures" if options.check_textures?
             base_cfg = Checker::CheckConfig.new(deep: options.deep?, check_textures: options.check_textures?)
-            resolver : Proc(String, Checker::CheckConfig)? = if bc = budget_cfg
-              bc_val = bc.not_nil!
-              ->(f : String) { BudgetConfig.resolve_for(f, bc_val, base_cfg, cli_set) }
-            else
-              nil
+            resolver : Proc(String, Checker::CheckConfig)? = if bc_chk = budget_cfg
+              ->(f : String) { BudgetConfig.resolve_for(f, bc_chk, base_cfg, cli_set) }
             end
             batch = Batch.check(changed, base_cfg, config_resolver: resolver, jobs: options.jobs, cache_dir: options.cache_dir)
             batch.results.each do |res|
@@ -106,11 +103,8 @@ module Facet
             end
           when "optimize"
             base_opt = Transforms::OptimizeOptions.new
-            resolver_opt : Proc(String, Transforms::OptimizeOptions)? = if pc = pipe_cfg
-              pc_val = pc.not_nil!
-              ->(f : String) { PipelineConfig.resolve_optimize(f, pc_val, base_opt, Set(String).new) }
-            else
-              nil
+            resolver_opt : Proc(String, Transforms::OptimizeOptions)? = if pc_opt = pipe_cfg
+              ->(f : String) { PipelineConfig.resolve_optimize(f, pc_opt, base_opt, Set(String).new) }
             end
             begin
               rep = Transforms::Optimize.run_batch(
@@ -128,11 +122,8 @@ module Facet
             end
           when "tex"
             base_tex = Transforms::TexOptions.new
-            resolver_tex : Proc(String, Transforms::TexOptions)? = if pc = pipe_cfg
-              pc_val = pc.not_nil!
-              ->(f : String) { PipelineConfig.resolve_tex(f, pc_val, base_tex, Set(String).new) }
-            else
-              nil
+            resolver_tex : Proc(String, Transforms::TexOptions)? = if pc_tex = pipe_cfg
+              ->(f : String) { PipelineConfig.resolve_tex(f, pc_tex, base_tex, Set(String).new) }
             end
             begin
               rep = Transforms::Tex.run_batch(
@@ -167,7 +158,7 @@ module Facet
         next unless File.file?(f)
         info = File.info(f)
         snap[f] = {info.modification_time.to_unix_ns, info.size.to_i64}
-      rescue
+      rescue IO::Error
       end
       snap
     end

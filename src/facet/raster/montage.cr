@@ -214,7 +214,7 @@ module Facet
         rows = (render_tiles.size + cols - 1) // cols
         pad = options.padding
 
-        title_h = (options.title && !options.title.not_nil!.empty?) ? 42 : 0
+        title_h = ((t = options.title) && !t.empty?) ? 42 : 0
         label_h = has_labels ? 26 : 0
 
         canvas_w = pad + cols * (cell_w + pad)
@@ -326,7 +326,7 @@ module Facet
       ) : Nil
         cx = start_x
         text.upcase.each_char do |ch|
-          glyph = FONT_5X7[ch]? || FONT_5X7[' '].not_nil!
+          glyph = FONT_5X7[ch]? || FONT_5X7[' ']
           glyph.each_with_index do |bits, row|
             5.times do |col|
               next if (bits & (1 << (4 - col))) == 0

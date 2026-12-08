@@ -27,6 +27,12 @@ module Facet
       IO::ByteFormat::LittleEndian.decode(UInt32, bytes[0, 4]) == MAGIC
     end
 
+    def self.pad_to_4(io : IO::Memory, pad_byte : UInt8 = 0x00_u8) : Nil
+      rem = io.size % 4
+      return if rem == 0
+      (4 - rem).times { io.write_byte(pad_byte) }
+    end
+
     module Reader
       def self.read(bytes : Bytes) : Container
         io = IO::Memory.new(bytes)

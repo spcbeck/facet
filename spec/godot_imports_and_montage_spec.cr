@@ -200,6 +200,73 @@ describe "facet godot-imports and facet montage" do
     end
   end
 
+  it "discovers .webp.import by default, supports kind 3d_orm, reports modified_paths, and handles dangling .import files" do
+    FacetFixtures.with_temp_dir do |proj|
+      File.write(File.join(proj, "project.godot"), "config_version=5\n")
+      tex_dir = File.join(proj, "assets", "textures")
+      Dir.mkdir_p(tex_dir)
+
+      # WebP asset (not named _orm, but targeted by explicit kind: "3d_orm")
+      webp_tex = File.join(tex_dir, "hull_packed.webp")
+      File.write(webp_tex, FacetFixtures.make_webp_vp8(2048, 2048))
+      File.write(webp_tex + ".import", sample_import_text(mode: 0, norm: 0, mips: false, limit: 0))
+
+      # Dangling .import without backing .png
+      dangling_imp = File.join(tex_dir, "deleted_tex.png.import")
+      File.write(dangling_imp, sample_import_text(mode: 2, mips: true, limit: 0))
+
+      cfg = Facet::GodotImports::GodotImportConfigFile.new(
+        rules: [
+          Facet::GodotImports::GodotImportRule.new(
+            match: "**/hull_packed.webp.import",
+            kind: "3d_orm",
+            max_size: 2048,
+            orm_max_size: 512
+          ),
+        ]
+      )
+      chk_opts = Facet::GodotImports::GodotImportOptions.new(
+        check: true,
+        project_root: proj,
+        config: cfg
+      )
+      chk_rep = Facet.godot_imports([File.join(proj, "assets")], chk_opts)
+      chk_rep.total_files.should eq(2)
+      chk_rep.modified_files.should eq(1)
+      chk_rep.modified_paths.should eq(["assets/textures/hull_packed.webp.import"])
+      chk_rep.missing_asset_files.should eq(1)
+      chk_rep.missing_asset_paths.should eq(["assets/textures/deleted_tex.png.import"])
+
+      # CLI --check should exit 1 when missing_asset_files > 0 even after fixing valid .import
+      fix_opts = Facet::GodotImports::GodotImportOptions.new(
+        check: false,
+        project_root: proj,
+        config: cfg
+      )
+      fix_rep = Facet.godot_imports([File.join(proj, "assets")], fix_opts)
+      fix_rep.modified_files.should eq(1)
+      fix_rep.by_kind["3d_orm"]?.should eq(1)
+
+      txt = File.read(webp_tex + ".import")
+      txt.should contain("compress/mode=2")
+      txt.should contain("compress/normal_map=0")
+      txt.should contain("mipmaps/generate=true")
+      txt.should contain("process/size_limit=512")
+
+      cfg_path = File.join(proj, "rules.json")
+      File.write(cfg_path, cfg.to_json)
+      cli_out = IO::Memory.new
+      cli_err = IO::Memory.new
+      rc = Facet::CLI.run(
+        ["godot-imports", File.join(proj, "assets"), "--config", cfg_path, "--project-root", proj, "--check"],
+        cli_out,
+        cli_err
+      )
+      rc.should eq(1)
+      cli_out.to_s.should contain("Missing assets: 1")
+    end
+  end
+
   it "stitches multiple images into a titled and labeled montage grid" do
     FacetFixtures.with_temp_dir do |dir|
       buf_a = Bytes.new(64 * 48 * 4, 200_u8)

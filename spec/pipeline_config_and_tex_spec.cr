@@ -1,27 +1,22 @@
 require "./spec_helper"
 
 private def make_rgba_png_bytes(width : Int32, height : Int32, r : UInt8, g : UInt8, b : UInt8, a : UInt8 = 255_u8) : Bytes
-  img = CrImage.rgba(width, height, CrImage::Color.rgba(r, g, b, a))
-  io = IO::Memory.new
-  CrImage::PNG.write(io, img)
-  io.to_slice
+  FacetFixtures.make_solid_png(width, height, r, g, b, a)
 end
 
 private def make_nonunit_normal_png(width : Int32, height : Int32) : Bytes
   # Alternating steep tilt normal pixels so bilinear/lanczos downscale would shorten vectors without renormalization
-  img = CrImage::RGBA.new(CrImage.rect(0, 0, width, height))
+  buf = Bytes.new(width * height * 4)
   height.times do |y|
     width.times do |x|
-      if (x + y).even?
-        img[x, y] = CrImage::Color.rgba(255_u8, 128_u8, 128_u8, 255_u8) # (+1, 0, 0)
-      else
-        img[x, y] = CrImage::Color.rgba(0_u8, 128_u8, 128_u8, 255_u8)   # (-1, 0, 0)
-      end
+      off = (y * width + x) * 4
+      buf[off] = (x + y).even? ? 255_u8 : 0_u8 # (+1, 0, 0) or (-1, 0, 0)
+      buf[off + 1] = 128_u8
+      buf[off + 2] = 128_u8
+      buf[off + 3] = 255_u8
     end
   end
-  io = IO::Memory.new
-  CrImage::PNG.write(io, img)
-  io.to_slice
+  Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf, width, height))
 end
 
 private def make_textured_anim_glb(png_bytes : Bytes, mesh_name : String = "ShipHull") : Bytes
@@ -247,12 +242,11 @@ describe "PipelineConfig, Tex, Batch LOD, and AuditDups External Dirs" do
 
       normal_out = File.join(out_dir, "hull_normal.webp")
       File.exists?(normal_out).should be_true
-      resized_nrm = CrImage::WEBP.read(normal_out)
-      Facet::ImageInfo.inspect(File.read(normal_out).to_slice).width.should eq(8)
-      px = resized_nrm[0, 0]
-      nx = (px.r.to_f64 / 255.0) * 2.0 - 1.0
-      ny = (px.g.to_f64 / 255.0) * 2.0 - 1.0
-      nz = (px.b.to_f64 / 255.0) * 2.0 - 1.0
+      resized_nrm = Facet::NativeImage.decode_rgba(File.read(normal_out).to_slice).not_nil!
+      resized_nrm.width.should eq(8)
+      nx = (resized_nrm.pixels[0].to_f64 / 255.0) * 2.0 - 1.0
+      ny = (resized_nrm.pixels[1].to_f64 / 255.0) * 2.0 - 1.0
+      nz = (resized_nrm.pixels[2].to_f64 / 255.0) * 2.0 - 1.0
       Math.sqrt(nx * nx + ny * ny + nz * nz).should be_close(1.0, 0.05)
 
       orm_out = File.join(out_dir, "hull_orm.webp")
