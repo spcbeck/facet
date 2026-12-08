@@ -116,7 +116,7 @@ module Facet
         next unless entries
         entries.each do |entry|
           uri = entry["uri"]?.try(&.as_s?)
-          next unless uri && !uri.empty?
+          next if uri.nil? || uri.empty?
           next if data_uri?(uri)
           resolved = File.expand_path(resolve_uri_path(base_dir, uri))
           deps << resolved
@@ -170,15 +170,15 @@ module Facet
 
     def self.raw_meshopt_view_bytes(doc : Document, bv : Schema::BufferView) : Bytes?
       ext = bv.extensions.try(&.[Schema::Extensions::EXT_MESHOPT]?.try(&.as_h?))
-      return nil unless ext
+      return unless ext
       src_buf_idx = ext["buffer"]?.try(&.as_i64?.try(&.to_i32))
       src_off = ext["byteOffset"]?.try(&.as_i64?.try(&.to_i32)) || 0
       src_len = ext["byteLength"]?.try(&.as_i64?.try(&.to_i32))
-      return nil unless src_buf_idx && src_len && src_off >= 0 && src_len >= 0
+      return unless src_buf_idx && src_len && src_off >= 0 && src_len >= 0
 
       buf = doc.buffer_bytes(src_buf_idx)
-      return nil unless buf
-      return nil if src_off.to_i64 + src_len.to_i64 > buf.size.to_i64
+      return unless buf
+      return if src_off.to_i64 + src_len.to_i64 > buf.size.to_i64
       buf[src_off, src_len]
     end
 
@@ -302,7 +302,7 @@ module Facet
 
     private def decode_meshopt_buffer_view(bv : Schema::BufferView, index : Int32) : Bytes?
       m = Schema::Extensions::MeshoptCompression.from_view(bv)
-      return nil unless m
+      return unless m
 
       src_buf_idx = m.buffer
       src_off = m.byte_offset
@@ -313,7 +313,7 @@ module Facet
       filter = m.filter || "NONE"
 
       src_buf = buffer_bytes(src_buf_idx)
-      return nil unless src_buf
+      return unless src_buf
       if src_off.to_i64 + src_len.to_i64 > src_buf.size.to_i64
         raise ParseError.new("EXT_meshopt_compression on bufferViews[#{index}] exceeds buffer[#{src_buf_idx}]")
       end

@@ -99,7 +99,7 @@ module Facet
           old_fallback = img.mime_type || img.uri.try { |u| ImageInfo.mime_for_extension(File.extname(u)) }
           old_info = raw_old ? ImageInfo.inspect(raw_old, fallback_mime: old_fallback) : ImageInfo.new(old_fallback || "application/octet-stream", nil, nil, 0_i64, nil, nil)
 
-          new_slice = File.open(rep.file_path, "rb") { |io| io.getb_to_end }
+          new_slice = File.open(rep.file_path, "rb", &.getb_to_end)
           new_fallback = ImageInfo.mime_for_extension(File.extname(rep.file_path))
           new_info = ImageInfo.inspect(new_slice, fallback_mime: new_fallback)
 

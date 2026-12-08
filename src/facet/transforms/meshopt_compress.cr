@@ -306,14 +306,14 @@ module Facet
         stride : Int32,
       ) : Bytes?
         bv_idx = acc.buffer_view
-        return nil unless bv_idx
+        return unless bv_idx
         old_bytes = doc.buffer_view_bytes(bv_idx)
-        return nil unless old_bytes
+        return unless old_bytes
 
         src_stride = old_bv.byte_stride || elem_size
         src_off = acc.byte_offset || 0
         needed = src_off.to_i64 + (acc.count.to_i64 - 1_i64) * src_stride.to_i64 + elem_size.to_i64
-        return nil if src_off < 0 || needed > old_bytes.size.to_i64
+        return if src_off < 0 || needed > old_bytes.size.to_i64
 
         dest = Bytes.new(acc.count.to_i64 * stride.to_i64)
         copy_len = {elem_size, stride}.min

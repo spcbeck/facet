@@ -50,7 +50,7 @@ module Facet
         property skin_idx : Int32
         property joints : Array(StaticArray(Int32, 4))
         property weights : Array(StaticArray(Float64, 4))
-        property mutated_weights : Bool
+        property? mutated_weights : Bool
 
         def initialize(
           @prim : Schema::Primitive,
@@ -130,14 +130,14 @@ module Facet
               ]
 
               # Zero weights below threshold and sort indices by weight desc
-              pairs = StaticArray({Int32, Float64}, 4).new { |k|
+              pairs = StaticArray({Int32, Float64}, 4).new do |k|
                 wk = raw_w[k] >= options.weight_threshold ? raw_w[k] : 0.0
                 if wk == 0.0 && raw_w[k] > 0.0
                   weights_clamped += 1_i64
                   prim_mutated = true
                 end
                 {raw_j[k], wk}
-              }
+              end
 
               # Insertion sort 4 items descending by weight
               order = StaticArray[0, 1, 2, 3]
@@ -239,11 +239,11 @@ module Facet
               mat = if (iv = ibm_view) && old_k < iv.count
                       m = iv.read_mat4(old_k)
                       all_fin = (0...16).all? { |c| m[c].finite? }
-                      unless all_fin
+                      if all_fin
+                        m
+                      else
                         repaired_this = true
                         Math::Mat4.identity
-                      else
-                        m
                       end
                     else
                       repaired_this = true
@@ -287,7 +287,7 @@ module Facet
         prim_records.each do |rec|
           remap = joint_remaps[rec.skin_idx]
           remap_changed = remap.any? { |k, v| k != v }
-          next unless rec.mutated_weights || remap_changed
+          next unless rec.mutated_weights? || remap_changed
 
           cnt = rec.joints.size
           j_bytes = Bytes.new(cnt * 8)

@@ -126,7 +126,7 @@ module Facet
             end
           end
 
-          return nil if best_idx < 0
+          return if best_idx < 0
 
           new_free = [] of Rect
           @free.each do |fr|
@@ -480,7 +480,7 @@ module Facet
         return false if mat.double_sided == true
 
         has_tex = false
-        check_slot = ->(slot : Schema::TextureInfo | Schema::NormalTextureInfo | Schema::OcclusionTextureInfo | Nil) : Bool do
+        check_slot = ->(slot : Schema::TextureInfo | Schema::NormalTextureInfo | Schema::OcclusionTextureInfo?) : Bool do
           return true unless s = slot
           has_tex = true
           return false if (tc = s.tex_coord) && tc != 0
@@ -520,16 +520,16 @@ module Facet
         textures : Array(Schema::Texture),
         cache : Hash(Int32, NativeImage::DecodedRGBA),
       ) : NativeImage::DecodedRGBA?
-        return nil unless ti = tex_idx
-        return nil if ti < 0 || ti >= textures.size
+        return unless ti = tex_idx
+        return if ti < 0 || ti >= textures.size
         tex = textures[ti]
         ii = Schema::Extensions.texture_effective_source(tex)
-        return nil unless ii
+        return unless ii
         if cached = cache[ii]?
           return cached
         end
         bytes = doc.image_bytes(ii, strict: false)
-        return nil unless bytes && !bytes.empty?
+        return if bytes.nil? || bytes.empty?
         decoded = NativeImage.decode_rgba(bytes)
         cache[ii] = decoded if decoded
         decoded

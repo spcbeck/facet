@@ -343,12 +343,12 @@ module Facet
         stdout.puts "Montage #{rep.tiles} tile(s) (#{rep.cols}x#{rep.rows}) -> #{rep.output} (#{rep.width}x#{rep.height}, #{format_bytes(rep.bytes)})"
         if diffs = rep.diffs
           diffs.each_with_index do |d, idx|
-            tag = d.passed ? "PASS" : "FAIL"
+            tag = d.passed? ? "PASS" : "FAIL"
             stdout.puts "  Pair #{idx + 1} [#{tag}]: SSIM=#{d.ssim}, FG_SSIM=#{d.fg_ssim}, PSNR=#{d.psnr_db} dB, FG_CHG=#{d.fg_changed_percent}%, MAE=#{d.mae}"
           end
         end
       end
-      rep.passed ? 0 : 1
+      rep.passed? ? 0 : 1
     rescue ex : Facet::Error
       emit_error(ex.message || "montage failed", json_mode == true, stdout, stderr)
       1
@@ -449,14 +449,14 @@ module Facet
       if json_mode
         stdout.puts rep.to_json
       else
-        tag = rep.passed ? "PASS" : "FAIL"
-        stdout.puts "[#{tag}] #{rep.before} vs #{rep.after} (#{rep.width}x#{rep.height}#{rep.resized ? ", resized" : ""})"
+        tag = rep.passed? ? "PASS" : "FAIL"
+        stdout.puts "[#{tag}] #{rep.before} vs #{rep.after} (#{rep.width}x#{rep.height}#{rep.resized? ? ", resized" : ""})"
         stdout.puts "  SSIM=#{rep.ssim} | FG_SSIM=#{rep.fg_ssim} | PSNR=#{rep.psnr_db} dB | MAE=#{rep.mae} (FG #{rep.fg_mae}) | RMSE=#{rep.rmse}"
         stdout.puts "  Changed: #{rep.changed_pixels}/#{rep.total_pixels} (#{rep.changed_percent}%), FG: #{rep.fg_changed_pixels}/#{rep.fg_pixels} (#{rep.fg_changed_percent}%), MaxDelta=#{rep.max_delta}"
         stdout.puts "  Heatmap: #{rep.heatmap}" if rep.heatmap
         rep.failures.each { |f| stderr.puts "  Threshold failed: #{f}" }
       end
-      rep.passed ? 0 : 1
+      rep.passed? ? 0 : 1
     rescue ex : Facet::Error
       emit_error(ex.message || "img-diff failed", json_mode == true, stdout, stderr)
       1

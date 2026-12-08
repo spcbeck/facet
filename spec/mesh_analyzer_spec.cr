@@ -195,13 +195,13 @@ describe "Wave A UV and mesh quality diagnostics" do
 
       cfg_path = File.join(dir, "budgets.json")
       File.write(cfg_path, <<-JSON)
-      {
-        "defaults": {
-          "min_texel_density": 500.0,
-          "check_non_manifold": true
+        {
+          "defaults": {
+            "min_texel_density": 500.0,
+            "check_non_manifold": true
+          }
         }
-      }
-      JSON
+        JSON
 
       stdout = IO::Memory.new
       stderr = IO::Memory.new

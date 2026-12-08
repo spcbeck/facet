@@ -12,6 +12,7 @@ Lint/NotNil:
   Excluded:
     - spec/**/*.cr
 
-# Allow `z` (3D coordinate) alongside Ameba's default `x` and `y` in block parameters.
+# 3D math, texture pixel loops, glTF vertex/index iterators, and raster kernels make
+# pervasive, idiomatic use of short domain parameter names (p, q, t, u, v, r, f, c, dx, dy, vi, etc.).
 Naming/BlockParameterName:
-  AllowedNames: [a, b, e, i, j, k, v, x, y, z, k1, k2, v1, v2, db, ex, id, io, ip, op, tx, wg, ws]
+  Enabled: false

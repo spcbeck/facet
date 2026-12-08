@@ -262,7 +262,7 @@ module Facet
         sx = ::Math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2])
         sy = ::Math.sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6])
         sz = ::Math.sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10])
-        return nil if sx < 1e-8 || sy < 1e-8 || sz < 1e-8
+        return if sx < 1e-8 || sy < 1e-8 || sz < 1e-8
 
         r00, r10, r20 = m[0] / sx, m[1] / sx, m[2] / sx
         r01, r11, r21 = m[4] / sy, m[5] / sy, m[6] / sy
@@ -296,7 +296,7 @@ module Facet
         end
 
         qlen = ::Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-        return nil if qlen < 1e-10
+        return if qlen < 1e-10
         inv_q = 1.0 / qlen
 
         {

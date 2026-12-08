@@ -322,7 +322,7 @@ module Facet
     private def self.read_image_dims(asset_path : String) : {Int32, Int32}
       # Fast header read for PNG IHDR (first 64 bytes)
       header = Bytes.new(64)
-      read_n = File.open(asset_path, "rb") { |f| f.read(header) }
+      read_n = File.open(asset_path, "rb", &.read(header))
       info = ImageInfo.inspect(header[0, read_n], fallback_mime: ImageInfo.mime_for_extension(File.extname(asset_path)))
       if (w = info.width) && (h = info.height) && w > 0 && h > 0
         return {w, h}

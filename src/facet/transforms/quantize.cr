@@ -133,7 +133,7 @@ module Facet
         bits : Int32,
       ) : Int32
         nodes = root.nodes
-        return 0 unless nodes && !nodes.empty?
+        return 0 if nodes.nil? || nodes.empty?
 
         animated_nodes = Set(Int32).new
         (root.animations || [] of Schema::Animation).each do |anim|
@@ -162,7 +162,7 @@ module Facet
           next if has_morphs
 
           n_list = mesh_to_nodes[m_idx]?
-          next unless n_list && !n_list.empty?
+          next if n_list.nil? || n_list.empty?
 
           nodes_safe = n_list.all? do |n_idx|
             node = nodes[n_idx]
@@ -250,7 +250,7 @@ module Facet
             prim_positions << {p_idx, pts}
           end
 
-          next unless valid_mesh && !local_aabb.empty?
+          next if !valid_mesh || local_aabb.empty?
 
           ext = local_aabb.size
           max_extent = {ext.x, ext.y, ext.z}.max

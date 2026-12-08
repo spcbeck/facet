@@ -2,6 +2,20 @@ module Facet
   module Parallel
     MAX_DEFAULT_JOBS = 12
     @@active_pool = Atomic(Int32).new(0)
+    {% if flag?(:execution_context) %}
+      @@pool : Fiber::ExecutionContext::Parallel? = nil
+
+      private def self.acquire_pool(worker_count : Int32) : Fiber::ExecutionContext::Parallel
+        if pool = @@pool
+          pool.resize(worker_count) if pool.capacity < worker_count
+          pool
+        else
+          Fiber::ExecutionContext::Parallel.new("facet-workers", maximum: worker_count).tap do |pool|
+            @@pool = pool
+          end
+        end
+      end
+    {% end %}
 
     private record Box(V), value : V
 
@@ -22,7 +36,7 @@ module Facet
       {% if flag?(:execution_context) %}
         if worker_count > 1 && @@active_pool.compare_and_set(0, 1)[1]
           begin
-            ctx = Fiber::ExecutionContext::Parallel.new("facet-workers", maximum: worker_count)
+            ctx = acquire_pool(worker_count)
             results = Array(Box(R)?).new(items.size, nil)
             errors = Array(Exception?).new(items.size, nil)
             next_idx = Atomic(Int32).new(0)

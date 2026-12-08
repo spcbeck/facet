@@ -128,20 +128,20 @@ describe "facet tex --config and facet check --check-textures" do
 
       cfg_path = File.join(dir, "pipe.json")
       File.write(cfg_path, <<-JSON)
-      {
-        "exclude": ["**/skip/**"],
-        "defaults": {
-          "max_texture_size": 128,
-          "orm_max_size": 64
-        },
-        "rules": [
-          {
-            "match": "**/models/weapons/**",
-            "max_texture_size": 64
-          }
-        ]
-      }
-      JSON
+        {
+          "exclude": ["**/skip/**"],
+          "defaults": {
+            "max_texture_size": 128,
+            "orm_max_size": 64
+          },
+          "rules": [
+            {
+              "match": "**/models/weapons/**",
+              "max_texture_size": 64
+            }
+          ]
+        }
+        JSON
 
       stdout = IO::Memory.new
       stderr = IO::Memory.new

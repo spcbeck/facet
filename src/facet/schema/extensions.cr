@@ -39,8 +39,8 @@ module Facet
           mode = ext["mode"]?.try(&.as_s?)
           filter = ext["filter"]?.try(&.as_s?)
 
-          return nil unless buf && len && stride && cnt && mode
-          return nil if buf < 0 || off < 0 || len < 0 || stride <= 0 || cnt < 0
+          return unless buf && len && stride && cnt && mode
+          return if buf < 0 || off < 0 || len < 0 || stride <= 0 || cnt < 0
 
           new(
             buffer: buf,
@@ -55,7 +55,7 @@ module Facet
 
         def self.from_view(view : BufferView) : self?
           ext = view.extensions.try(&.[EXT_MESHOPT]?.try(&.as_h?))
-          return nil unless ext
+          return unless ext
           from_hash(ext)
         end
 

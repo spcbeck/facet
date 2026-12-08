@@ -258,7 +258,7 @@ module Facet
         if mats = root.materials
           mats.each do |mat|
             exts = mat.extensions
-            next unless exts && !exts.empty?
+            next if exts.nil? || exts.empty?
 
             to_remove = [] of String
             exts.each do |name, val|

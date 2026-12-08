@@ -31,11 +31,11 @@ module Facet
     end
 
     def self.decode_rgba(bytes : Bytes) : DecodedRGBA?
-      return nil if bytes.empty?
+      return if bytes.empty?
       w = 0_i32
       h = 0_i32
       ptr = LibImgproc.facet_img_decode_rgba(bytes.to_unsafe, bytes.size.to_i32, pointerof(w), pointerof(h))
-      return nil if ptr.null? || w <= 0 || h <= 0
+      return if ptr.null? || w <= 0 || h <= 0
       byte_len = w.to_i64 * h.to_i64 * 4_i64
       DecodedRGBA.new(copy_and_free(ptr, byte_len), w, h)
     end
@@ -76,7 +76,7 @@ module Facet
     end
 
     def self.encode_webp(img : DecodedRGBA, quality : Int32 = 85, lossless : Bool = false) : Bytes?
-      return nil unless has_libwebp?
+      return unless has_libwebp?
       out_len = LibC::SizeT.new(0)
       ptr = LibImgproc.facet_img_encode_webp(
         img.pixels.to_unsafe,
@@ -88,7 +88,7 @@ module Facet
       )
       if ptr.null? || out_len == 0
         LibImgproc.facet_img_free(ptr.as(Void*)) unless ptr.null?
-        return nil
+        return
       end
       copy_and_free(ptr, out_len.to_i64)
     end

@@ -28,7 +28,7 @@ describe "facet img-diff and montage --diff" do
       File.write(p2, png)
 
       rep = Facet.img_diff(p1, p2)
-      rep.passed.should be_true
+      rep.passed?.should be_true
       rep.ssim.should eq(1.0)
       rep.fg_ssim.should eq(1.0)
       rep.psnr_db.should eq(100.0)
@@ -36,7 +36,7 @@ describe "facet img-diff and montage --diff" do
       rep.changed_pixels.should eq(0_i64)
       rep.changed_percent.should eq(0.0)
       rep.fg_changed_percent.should eq(0.0)
-      rep.resized.should be_false
+      rep.resized?.should be_false
       rep.to_json.should contain("\"psnr_db\":100.0")
     end
   end
@@ -72,7 +72,7 @@ describe "facet img-diff and montage --diff" do
       code_fail = Facet::CLI.run(["img-diff", p1, p2, "--min-fg-ssim", "0.99", "--json"], out_fail, err_fail)
       code_fail.should eq(1)
       fail_rep = Facet::ImgDiff::Report.from_json(out_fail.to_s)
-      fail_rep.passed.should be_false
+      fail_rep.passed?.should be_false
       fail_rep.failures.empty?.should be_false
     end
   end
@@ -87,7 +87,7 @@ describe "facet img-diff and montage --diff" do
       File.write(p2, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf_b, 32, 32)))
 
       rep = Facet.img_diff(p1, p2)
-      rep.resized.should be_true
+      rep.resized?.should be_true
       rep.width.should eq(64)
       rep.height.should eq(64)
     end
@@ -135,11 +135,11 @@ describe "facet img-diff and montage --diff" do
       rep.cols.should eq(3)
       rep.rows.should eq(2)
       rep.tiles.should eq(6)
-      rep.passed.should be_false
+      rep.passed?.should be_false
       diffs = rep.diffs.not_nil!
       diffs.size.should eq(2)
-      diffs[0].passed.should be_true
-      diffs[1].passed.should be_false
+      diffs[0].passed?.should be_true
+      diffs[1].passed?.should be_false
       rep.failures.size.should eq(1)
     end
   end

@@ -37,7 +37,7 @@ module Facet
 
     def self.get_json(cache_dir : String, key : String) : String?
       path = shard_path(cache_dir, key, ".json")
-      return nil unless File.file?(path)
+      return unless File.file?(path)
       File.read(path)
     rescue IO::Error
       nil
@@ -50,7 +50,7 @@ module Facet
     def self.restore_artifact(cache_dir : String, key : String, dest_path : String) : String?
       bin_path = shard_path(cache_dir, key, ".bin")
       meta_path = shard_path(cache_dir, key, ".meta.json")
-      return nil unless File.file?(bin_path) && File.file?(meta_path)
+      return unless File.file?(bin_path) && File.file?(meta_path)
 
       meta = File.read(meta_path)
       dir = File.dirname(dest_path)

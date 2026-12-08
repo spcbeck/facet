@@ -54,7 +54,7 @@ module Facet
         property b : Int32
         property c : Int32
         property normal : Math::Vec3
-        property alive : Bool
+        property? alive : Bool
 
         def initialize(@a : Int32, @b : Int32, @c : Int32, @normal : Math::Vec3, @alive : Bool = true)
         end
@@ -374,7 +374,7 @@ module Facet
             faces[fi] = f
           end
 
-          faces.reject! { |f| !f.alive }
+          faces.reject! { |f| !f.alive? }
           dir_edges.each do |(u, v)|
             next if dir_edges.includes?({v, u})
             faces << make_outward_face(pts, u, v, best_pi, centroid)

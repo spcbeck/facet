@@ -137,9 +137,10 @@ module Facet
       ext_scans = if ext_files.empty?
                     [] of ScannedImage
                   else
-                    Parallel.map(ext_files, jobs: jobs) do |img_path|
+                    ext_raw = Parallel.map(ext_files, jobs: jobs) do |img_path|
                       scan_external_image(img_path, min_bytes: min_bytes)
-                    end.compact
+                    end
+                    ext_raw.compact
                   end
 
       img_buckets = Hash(String, {Int64, Array(ImageOccurrence)}).new
@@ -181,7 +182,7 @@ module Facet
       img_buckets.each do |sha, (sz, occs)|
         next if occs.size < 2
         wasted = sz * (occs.size.to_i64 - 1_i64)
-        cross = occs.map(&.file).uniq.size > 1
+        cross = occs.map(&.file).uniq!.size > 1
         dup_img_waste += wasted
         cross_img_waste += wasted if cross
         image_groups << ImageDupGroup.new(
@@ -201,7 +202,7 @@ module Facet
       mesh_buckets.each do |sha, (sz, occs)|
         next if occs.size < 2
         wasted = sz * (occs.size.to_i64 - 1_i64)
-        cross = occs.map(&.file).uniq.size > 1
+        cross = occs.map(&.file).uniq!.size > 1
         dup_mesh_waste += wasted
         cross_mesh_waste += wasted if cross
         mesh_groups << MeshDupGroup.new(
@@ -296,20 +297,20 @@ module Facet
       mode_tag = prim.mode || 4
       digest.update("M:#{mode_tag}:")
 
-      prim.attributes.keys.sort.each do |attr_name|
+      prim.attributes.keys.sort!.each do |attr_name|
         acc_idx = prim.attributes[attr_name]
-        return nil if acc_idx < 0 || acc_idx >= accessors.size
+        return if acc_idx < 0 || acc_idx >= accessors.size
         acc_bytes = feed_accessor(digest, doc, accessors[acc_idx], views, "A:#{attr_name}")
-        return nil unless acc_bytes
+        return unless acc_bytes
         total_bytes += acc_bytes
       end
 
       tris = 0_i64
       if idx_acc_id = prim.indices
-        return nil if idx_acc_id < 0 || idx_acc_id >= accessors.size
+        return if idx_acc_id < 0 || idx_acc_id >= accessors.size
         idx_acc = accessors[idx_acc_id]
         acc_bytes = feed_accessor(digest, doc, idx_acc, views, "I")
-        return nil unless acc_bytes
+        return unless acc_bytes
         total_bytes += acc_bytes
         tris = idx_acc.count.to_i64 // 3 if mode_tag == 4
       elsif pos_id = prim.attributes["POSITION"]?
@@ -328,11 +329,11 @@ module Facet
       views : Array(Schema::BufferView),
       tag : String,
     ) : Int64?
-      return nil unless acc.sparse.nil?
+      return unless acc.sparse.nil?
       bv_idx = acc.buffer_view
-      return nil unless bv_idx && bv_idx >= 0 && bv_idx < views.size
+      return unless bv_idx && bv_idx >= 0 && bv_idx < views.size
       bytes = doc.buffer_view_bytes(bv_idx)
-      return nil unless bytes
+      return unless bytes
 
       comp_count = AccessorView.type_component_count(acc.type)
       elem_size = AccessorView.component_byte_size(acc.component_type) * comp_count
@@ -340,7 +341,7 @@ module Facet
       stride = bv.byte_stride || elem_size
       off = acc.byte_offset || 0
       needed = off.to_i64 + (acc.count.to_i64 - 1_i64) * stride.to_i64 + elem_size.to_i64
-      return nil if acc.count <= 0 || off < 0 || needed > bytes.size.to_i64
+      return if acc.count <= 0 || off < 0 || needed > bytes.size.to_i64
 
       digest.update("#{tag}:#{acc.component_type}:#{acc.type}:#{acc.count}:")
       if stride == elem_size
@@ -381,7 +382,7 @@ module Facet
 
     private def self.scan_external_image(img_path : String, min_bytes : Int64) : ScannedImage?
       bytes = File.read(img_path).to_slice
-      return nil if bytes.size.to_i64 < min_bytes
+      return if bytes.size.to_i64 < min_bytes
 
       fallback_mime = ImageInfo.mime_for_extension(File.extname(img_path))
       info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)

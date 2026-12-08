@@ -261,10 +261,10 @@ module Facet
                 cli_overrides.tiers
               elsif spec = merged.lod_tiers
                 trimmed = spec.strip
-                return nil if trimmed.empty?
+                return if trimmed.empty?
                 Transforms::Lod.parse_tiers(trimmed)
               else
-                return nil
+                return
               end
 
       err = cli_set.includes?("error") ? cli_overrides.error : (merged.lod_error || cli_overrides.error)

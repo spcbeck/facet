@@ -94,6 +94,15 @@ describe "Parallel execution and fast animation inspection" do
     par.should eq(expected)
   end
 
+  it "reuses the execution context pool cleanly across varying job counts" do
+    input = (1..20).to_a
+    expected = input.map { |x| x + 1 }
+
+    Facet::Parallel.map(input, jobs: 2) { |x| x + 1 }.should eq(expected)
+    Facet::Parallel.map(input, jobs: 4) { |x| x + 1 }.should eq(expected)
+    Facet::Parallel.map(input, jobs: 2) { |x| x + 1 }.should eq(expected)
+  end
+
   it "handles nested Parallel.map calls deterministically without deadlocking" do
     outer = (1..4).to_a
     nested = Facet::Parallel.map(outer, jobs: 4) do |row|

@@ -132,7 +132,7 @@ module Facet
     private class MaterialBucket
       property mat_idx : Int32?
       property name : String
-      property textured : Bool
+      property? textured : Bool
       property tex_size : Int32
       property grid : Slice(UInt16)
       property triangles : Int64 = 0_i64
@@ -245,7 +245,7 @@ module Facet
         end
       end
 
-      sorted_buckets = buckets.values.sort_by { |b| b.mat_idx || -1 }
+      sorted_buckets = buckets.values.sort_by! { |b| b.mat_idx || -1 }
       mat_metrics = sorted_buckets.map do |b|
         covered, overlapped = grid_stats(b.grid)
         cov_frac = covered.to_f64 / (grid_size.to_f64 * grid_size.to_f64)
@@ -255,7 +255,7 @@ module Facet
         MaterialUvMetrics.new(
           material_index: b.mat_idx,
           material_name: b.name,
-          textured: b.textured,
+          textured: b.textured?,
           texture_size: b.tex_size,
           triangles: b.triangles,
           coverage_fraction: Format.round(cov_frac, 4),
@@ -740,8 +740,8 @@ module Facet
       end
 
       tex_to_res = ->(tex_idx : Int32?) : Int32? do
-        return nil unless ti = tex_idx
-        return nil if ti < 0 || ti >= textures.size
+        return unless ti = tex_idx
+        return if ti < 0 || ti >= textures.size
         tex = textures[ti]
         ii = tex.source
         if ii.nil? && (exts = tex.extensions)

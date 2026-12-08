@@ -245,53 +245,53 @@ module Facet
 
       String.build do |io|
         io.puts <<-HTML
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-        <meta charset="utf-8">
-        <title>#{HTML.escape(report.title)}</title>
-        <style>
-          * { box-sizing: border-box; }
-          body { margin: 0; padding: 28px; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: #f4f4f0; color: #111; }
-          .wrap { max-width: 1200px; margin: 0 auto; }
-          header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #111; padding-bottom: 14px; margin-bottom: 20px; }
-          h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
-          .pill { padding: 4px 12px; font-weight: 700; font-size: 13px; border: 2px solid #111; }
-          .pill.ok { background: #1e7e34; color: #fff; }
-          .pill.fail { background: #c92a2a; color: #fff; }
-          .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px; }
-          .card { background: #fff; border: 2px solid #111; padding: 14px; }
-          .card .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #555; margin-bottom: 6px; }
-          .card .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-          table { width: 100%; border-collapse: collapse; background: #fff; border: 2px solid #111; font-size: 13px; }
-          th, td { border: 1px solid #d0d0c8; padding: 8px 10px; text-align: left; font-variant-numeric: tabular-nums; }
-          th { background: #111; color: #fff; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em; }
-          td.num, th.num { text-align: right; }
-          tr.row-fail { background: #fff5f5; }
-          .issues { margin: 4px 0 0 0; padding-left: 18px; color: #a61e1e; font-size: 12px; }
-          code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-        </style>
-        </head>
-        <body>
-        <div class="wrap">
-          <header>
-            <h1>#{HTML.escape(report.title)}</h1>
-            <span class="pill #{status_cls}">#{status_txt} (#{report.passed_files}/#{report.total_files})</span>
-          </header>
-          <section class="grid">
-            <div class="card"><div class="k">Total Size</div><div class="v">#{HTML.escape(Format.bytes(report.total_file_bytes))}</div></div>
-            <div class="card"><div class="k">Est. VRAM</div><div class="v">#{HTML.escape(Format.bytes(report.total_vram_bytes))}</div></div>
-            <div class="card"><div class="k">Triangles</div><div class="v">#{report.total_triangles}</div></div>
-            <div class="card"><div class="k">Draw Calls</div><div class="v">#{report.total_draw_calls}</div></div>
-            <div class="card"><div class="k">Errors / Warnings</div><div class="v">#{report.total_errors} / #{report.total_warnings}</div></div>
-            <div class="card"><div class="k">Dup Waste</div><div class="v">#{HTML.escape(Format.bytes(dup_total))}</div></div>
-          </section>
-          <table>
-            <thead>
-              <tr><th>Asset</th><th class="num">Triangles</th><th class="num">DC</th><th class="num">File Size</th><th class="num">Est. VRAM</th><th>Status</th></tr>
-            </thead>
-            <tbody>
-        HTML
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <title>#{HTML.escape(report.title)}</title>
+          <style>
+            * { box-sizing: border-box; }
+            body { margin: 0; padding: 28px; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: #f4f4f0; color: #111; }
+            .wrap { max-width: 1200px; margin: 0 auto; }
+            header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #111; padding-bottom: 14px; margin-bottom: 20px; }
+            h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+            .pill { padding: 4px 12px; font-weight: 700; font-size: 13px; border: 2px solid #111; }
+            .pill.ok { background: #1e7e34; color: #fff; }
+            .pill.fail { background: #c92a2a; color: #fff; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px; }
+            .card { background: #fff; border: 2px solid #111; padding: 14px; }
+            .card .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #555; margin-bottom: 6px; }
+            .card .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+            table { width: 100%; border-collapse: collapse; background: #fff; border: 2px solid #111; font-size: 13px; }
+            th, td { border: 1px solid #d0d0c8; padding: 8px 10px; text-align: left; font-variant-numeric: tabular-nums; }
+            th { background: #111; color: #fff; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em; }
+            td.num, th.num { text-align: right; }
+            tr.row-fail { background: #fff5f5; }
+            .issues { margin: 4px 0 0 0; padding-left: 18px; color: #a61e1e; font-size: 12px; }
+            code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+          </style>
+          </head>
+          <body>
+          <div class="wrap">
+            <header>
+              <h1>#{HTML.escape(report.title)}</h1>
+              <span class="pill #{status_cls}">#{status_txt} (#{report.passed_files}/#{report.total_files})</span>
+            </header>
+            <section class="grid">
+              <div class="card"><div class="k">Total Size</div><div class="v">#{HTML.escape(Format.bytes(report.total_file_bytes))}</div></div>
+              <div class="card"><div class="k">Est. VRAM</div><div class="v">#{HTML.escape(Format.bytes(report.total_vram_bytes))}</div></div>
+              <div class="card"><div class="k">Triangles</div><div class="v">#{report.total_triangles}</div></div>
+              <div class="card"><div class="k">Draw Calls</div><div class="v">#{report.total_draw_calls}</div></div>
+              <div class="card"><div class="k">Errors / Warnings</div><div class="v">#{report.total_errors} / #{report.total_warnings}</div></div>
+              <div class="card"><div class="k">Dup Waste</div><div class="v">#{HTML.escape(Format.bytes(dup_total))}</div></div>
+            </section>
+            <table>
+              <thead>
+                <tr><th>Asset</th><th class="num">Triangles</th><th class="num">DC</th><th class="num">File Size</th><th class="num">Est. VRAM</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+          HTML
 
         limit = top_n > 0 ? report.assets.size : report.assets.size
         report.assets.first(limit).each do |row|
@@ -312,12 +312,12 @@ module Facet
         end
 
         io.puts <<-HTML
-            </tbody>
-          </table>
-        </div>
-        </body>
-        </html>
-        HTML
+              </tbody>
+            </table>
+          </div>
+          </body>
+          </html>
+          HTML
       end
     end
 

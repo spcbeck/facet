@@ -2,26 +2,26 @@ require "./spec_helper"
 
 private def sample_import_text(mode : Int32 = 2, norm : Int32 = 0, mips : Bool = true, limit : Int32 = 0) : String
   <<-IMP
-  [remap]
+    [remap]
 
-  importer="texture"
-  type="CompressedTexture2D"
-  uid="uid://test123"
-  path="res://.godot/imported/kept_asset.png-1234.ctex"
+    importer="texture"
+    type="CompressedTexture2D"
+    uid="uid://test123"
+    path="res://.godot/imported/kept_asset.png-1234.ctex"
 
-  [deps]
+    [deps]
 
-  source_file="res://packs/test/kept_asset.png"
-  dest_files=["res://.godot/imported/kept_asset.png-1234.ctex"]
+    source_file="res://packs/test/kept_asset.png"
+    dest_files=["res://.godot/imported/kept_asset.png-1234.ctex"]
 
-  [params]
+    [params]
 
-  compress/mode=#{mode}
-  compress/normal_map=#{norm}
-  mipmaps/generate=#{mips ? "true" : "false"}
-  process/size_limit=#{limit}
-  custom/keep_me=42
-  IMP
+    compress/mode=#{mode}
+    compress/normal_map=#{norm}
+    mipmaps/generate=#{mips ? "true" : "false"}
+    process/size_limit=#{limit}
+    custom/keep_me=42
+    IMP
 end
 
 describe "facet godot-imports and facet montage" do
@@ -60,15 +60,15 @@ describe "facet godot-imports and facet montage" do
 
       cfg_path = File.join(proj, "godot_imports.json")
       File.write(cfg_path, <<-JSON)
-      {
-        "rules": [
-          { "match": "**/assets/textures/portraits/**", "kind": "2d_ui" },
-          { "match": "**/assets/models/**", "kind": "3d_auto", "max_size": 2048, "orm_max_size": 1024 },
-          { "match": "**/assets/models/weapons/**", "kind": "3d_auto", "max_size": 1024, "orm_max_size": 1024 },
-          { "match": "**/assets/models/weapons/weapon_*", "kind": "3d_auto", "max_size": 512, "orm_max_size": 512 }
-        ]
-      }
-      JSON
+        {
+          "rules": [
+            { "match": "**/assets/textures/portraits/**", "kind": "2d_ui" },
+            { "match": "**/assets/models/**", "kind": "3d_auto", "max_size": 2048, "orm_max_size": 1024 },
+            { "match": "**/assets/models/weapons/**", "kind": "3d_auto", "max_size": 1024, "orm_max_size": 1024 },
+            { "match": "**/assets/models/weapons/weapon_*", "kind": "3d_auto", "max_size": 512, "orm_max_size": 512 }
+          ]
+        }
+        JSON
 
       # --check fails with exit code 1 before fixing
       chk_out = IO::Memory.new

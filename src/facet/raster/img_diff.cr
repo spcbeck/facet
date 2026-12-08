@@ -39,7 +39,7 @@ module Facet
       getter after : String
       getter width : Int32
       getter height : Int32
-      getter resized : Bool
+      getter? resized : Bool
       getter ssim : Float64
       getter fg_ssim : Float64
       getter psnr_db : Float64
@@ -54,7 +54,7 @@ module Facet
       getter fg_changed_percent : Float64
       getter max_delta : Int32
       getter pixel_threshold : Int32
-      getter passed : Bool
+      getter? passed : Bool
       getter failures : Array(String)
       getter heatmap : String?
 

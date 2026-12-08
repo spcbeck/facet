@@ -13,7 +13,7 @@ module Facet
       getter labels : Array(String)
       getter quality : Int32
       getter filter : String
-      getter diff_mode : Bool
+      getter? diff_mode : Bool
       getter diff_options : ImgDiff::Options
 
       def initialize(
@@ -42,7 +42,7 @@ module Facet
       getter cols : Int32
       getter rows : Int32
       getter bytes : Int64
-      getter passed : Bool
+      getter? passed : Bool
       getter diffs : Array(ImgDiff::Report)?
       getter failures : Array(String)
 
@@ -155,7 +155,7 @@ module Facet
         label_failed = Array(Bool).new(tiles.size, false)
         has_labels = !options.labels.empty?
 
-        if options.diff_mode
+        if options.diff_mode?
           raise ValidationError.new("facet montage --diff requires paired before/after inputs (even count >= 2)") unless tiles.size >= 2 && tiles.size.even?
           expanded_tiles = [] of NativeImage::DecodedRGBA
           expanded_labels = [] of String
@@ -179,12 +179,12 @@ module Facet
               generate_heatmap: true
             )
             reports << rep
-            unless rep.passed
+            unless rep.passed?
               rep.failures.each { |f| all_failures << "pair #{pair_idx + 1} (#{b_lbl} -> #{a_lbl}): #{f}" }
             end
 
             diff_lbl = "DIFF | SSIM #{"%.3f" % rep.ssim} | FG #{"%.3f" % rep.fg_ssim} | CHG #{"%.1f" % rep.fg_changed_percent}%"
-            diff_lbl = "FAIL | #{diff_lbl}" unless rep.passed
+            diff_lbl = "FAIL | #{diff_lbl}" unless rep.passed?
 
             expanded_tiles << b_img
             expanded_tiles << a_img
@@ -196,7 +196,7 @@ module Facet
 
             expanded_failed << false
             expanded_failed << false
-            expanded_failed << !rep.passed
+            expanded_failed << !rep.passed?
 
             pair_idx += 1
             i += 2

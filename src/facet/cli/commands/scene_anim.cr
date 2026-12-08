@@ -276,7 +276,7 @@ module Facet
         stdout.puts "#{action} #{report.total_materials} material(s) in #{src} (matched=#{report.materials_matched}, modified=#{report.materials_modified}, exts_stripped=#{report.extensions_stripped})"
         report.materials.each do |m|
           exts = m.extensions.empty? ? "-" : m.extensions.join(",")
-          stdout.puts "  [#{m.index}] #{m.name || "<unnamed>"} rough=#{m.roughness_factor} metal=#{m.metallic_factor} ds=#{m.double_sided} alpha=#{m.alpha_mode} exts=[#{exts}]"
+          stdout.puts "  [#{m.index}] #{m.name || "<unnamed>"} rough=#{m.roughness_factor} metal=#{m.metallic_factor} ds=#{m.double_sided?} alpha=#{m.alpha_mode} exts=[#{exts}]"
         end
       end
       0

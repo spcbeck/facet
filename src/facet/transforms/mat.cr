@@ -42,7 +42,7 @@ module Facet
       getter name : String?
       getter roughness_factor : Float64
       getter metallic_factor : Float64
-      getter double_sided : Bool
+      getter? double_sided : Bool
       getter alpha_mode : String
       getter alpha_cutoff : Float64?
       getter extensions : Array(String)

@@ -662,7 +662,7 @@ module Facet
     ) : Array(AnimationSummary)?
       anims = root.animations
       return [] of AnimationSummary if anims.nil? || anims.empty?
-      return nil unless bin_offset
+      return unless bin_offset
 
       nodes = root.nodes || [] of Schema::Node
       accessors = root.accessors || [] of Schema::Accessor
@@ -672,24 +672,24 @@ module Facet
       anims.each_with_index do |anim, a_idx|
         max_t = 0.0
         anim.samplers.each do |smp|
-          return nil if smp.input < 0 || smp.input >= accessors.size
+          return if smp.input < 0 || smp.input >= accessors.size
           acc = accessors[smp.input]
           if (mx = acc.max) && !mx.empty?
             max_t = ::Math.max(max_t, mx[0])
           else
             # Read last float timestamp directly if needed, else fall back
-            return nil unless acc.sparse.nil? && acc.component_type == AccessorView::FLOAT && acc.type == "SCALAR"
+            return unless acc.sparse.nil? && acc.component_type == AccessorView::FLOAT && acc.type == "SCALAR"
             if acc.count > 0
               bv_idx = acc.buffer_view
-              return nil unless bv_idx && bv_idx >= 0 && bv_idx < views.size
+              return unless bv_idx && bv_idx >= 0 && bv_idx < views.size
               bv = views[bv_idx]
-              return nil unless bv.buffer == 0 && !Schema::Extensions.meshopt_view?(bv)
+              return if bv.buffer != 0 || Schema::Extensions.meshopt_view?(bv)
               stride = bv.byte_stride || 4
               pos = bin_offset + (bv.byte_offset || 0).to_i64 + (acc.byte_offset || 0).to_i64 + (acc.count.to_i64 - 1_i64) * stride.to_i64
-              return nil if pos < bin_offset || pos + 4 > bin_offset + bin_len
+              return if pos < bin_offset || pos + 4 > bin_offset + bin_len
               file.seek(pos)
               raw = Bytes.new(4)
-              return nil unless file.read_fully?(raw)
+              return unless file.read_fully?(raw)
               t = IO::ByteFormat::LittleEndian.decode(Float32, raw).to_f64
               max_t = t if t.finite? && t > max_t
             end
@@ -714,7 +714,7 @@ module Facet
 
           smp = anim.samplers[channel.sampler]
           cyclic_res = channel_cyclic_fast(file, bin_offset, bin_len, views, accessors, smp, channel.target.path)
-          return nil if cyclic_res.nil?
+          return if cyclic_res.nil?
           is_cyclic = false unless cyclic_res
         end
 
@@ -743,10 +743,10 @@ module Facet
       path : String,
     ) : Bool?
       return false if smp.output < 0 || smp.output >= accessors.size
-      return nil if path == "weights"
+      return if path == "weights"
 
       acc = accessors[smp.output]
-      return nil unless acc.sparse.nil? && acc.component_type == AccessorView::FLOAT
+      return unless acc.sparse.nil? && acc.component_type == AccessorView::FLOAT
       cnt = acc.count
       return false if cnt == 0
       return true if cnt == 1
@@ -754,7 +754,7 @@ module Facet
       bv_idx = acc.buffer_view
       return false unless bv_idx && bv_idx >= 0 && bv_idx < views.size
       bv = views[bv_idx]
-      return nil unless bv.buffer == 0 && !Schema::Extensions.meshopt_view?(bv)
+      return if bv.buffer != 0 || Schema::Extensions.meshopt_view?(bv)
 
       comp_count = case acc.type
                    when "SCALAR" then 1
@@ -779,9 +779,9 @@ module Facet
       a_buf = Bytes.new(elem_size)
       b_buf = Bytes.new(elem_size)
       file.seek(first_pos)
-      return nil unless file.read_fully?(a_buf)
+      return unless file.read_fully?(a_buf)
       file.seek(last_pos)
-      return nil unless file.read_fully?(b_buf)
+      return unless file.read_fully?(b_buf)
 
       d_pos_sq = 0.0
       d_neg_sq = 0.0
