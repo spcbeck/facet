@@ -154,8 +154,12 @@ module Facet
 
         baked = 0
         accessors = root.accessors ||= [] of Schema::Accessor
+        protected_nodes = animated_or_skinned_nodes(root)
 
-        nodes.each do |node|
+        ordered_indices = top_down_node_order(root, nodes.size)
+        ordered_indices.each do |node_idx|
+          next if protected_nodes.includes?(node_idx)
+          node = nodes[node_idx]
           signs = negative_sign_axes(node)
           next unless signs
           fx, fy, fz, flip_winding = signs
@@ -264,10 +268,117 @@ module Facet
           end
 
           make_node_scale_positive!(node, fx, fy, fz)
+          propagate_reflection_to_children!(node, nodes, protected_nodes, fx, fy, fz)
           baked += 1
         end
 
         baked
+      end
+
+      private def self.animated_or_skinned_nodes(root : Schema::Root) : Set(Int32)
+        protected_nodes = Set(Int32).new
+        (root.nodes || [] of Schema::Node).each_with_index do |node, idx|
+          protected_nodes << idx unless node.skin.nil?
+        end
+        (root.animations || [] of Schema::Animation).each do |anim|
+          anim.channels.each do |ch|
+            if node_idx = ch.target.node
+              protected_nodes << node_idx
+            end
+          end
+        end
+        protected_nodes
+      end
+
+      private def self.top_down_node_order(root : Schema::Root, count : Int32) : Array(Int32)
+        nodes = root.nodes || [] of Schema::Node
+        seen = Array(Bool).new(count, false)
+        order = [] of Int32
+
+        roots = [] of Int32
+        (root.scenes || [] of Schema::Scene).each do |sc|
+          (sc.nodes || [] of Int32).each { |n| roots << n }
+        end
+
+        queue = Deque(Int32).new
+        roots.each do |r|
+          if r >= 0 && r < count && !seen[r]
+            seen[r] = true
+            queue << r
+          end
+        end
+        count.times do |i|
+          unless seen[i]
+            seen[i] = true
+            queue << i
+          end
+        end
+
+        while idx = queue.shift?
+          order << idx
+          (nodes[idx].children || [] of Int32).each do |ch|
+            if ch >= 0 && ch < count && !seen[ch]
+              seen[ch] = true
+              queue << ch
+            end
+          end
+        end
+
+        order
+      end
+
+      private def self.propagate_reflection_to_children!(
+        parent : Schema::Node,
+        nodes : Array(Schema::Node),
+        protected_nodes : Set(Int32),
+        fx : Float64,
+        fy : Float64,
+        fz : Float64,
+      ) : Nil
+        children = parent.children
+        return unless children
+
+        children.each do |child_idx|
+          next if child_idx < 0 || child_idx >= nodes.size
+          next if protected_nodes.includes?(child_idx)
+          child = nodes[child_idx]
+          mat = node_local_mat4(child).m
+          # Pre-multiply by diag(fx, fy, fz, 1) (scales rows 0, 1, 2)
+          out = StaticArray(Float64, 16).new(0.0)
+          4.times do |col|
+            off = col * 4
+            out[off] = mat[off] * fx
+            out[off + 1] = mat[off + 1] * fy
+            out[off + 2] = mat[off + 2] * fz
+            out[off + 3] = mat[off + 3]
+          end
+          child.matrix = out.to_a
+          child.translation = nil
+          child.rotation = nil
+          child.scale = nil
+        end
+      end
+
+      private def self.node_local_mat4(node : Schema::Node) : Math::Mat4
+        if m = node.matrix
+          return Math::Mat4.from_array(m) if m.size == 16
+        end
+        t = if tr = node.translation
+              tr.size >= 3 ? Math::Vec3.new(tr[0], tr[1], tr[2]) : Math::Vec3.new
+            else
+              Math::Vec3.new
+            end
+        r = if rt = node.rotation
+              rt.size >= 4 ? Math::Quat.new(rt[0], rt[1], rt[2], rt[3]) : Math::Quat.identity
+            else
+              Math::Quat.identity
+            end
+        s = if sc = node.scale
+              sc.size >= 3 ? Math::Vec3.new(sc[0], sc[1], sc[2]) : Math::Vec3.new(1.0, 1.0, 1.0)
+            else
+              Math::Vec3.new(1.0, 1.0, 1.0)
+            end
+        Math::Mat4.from_trs(t, r, s)
       end
 
       private def self.negative_sign_axes(node : Schema::Node) : {Float64, Float64, Float64, Bool}?

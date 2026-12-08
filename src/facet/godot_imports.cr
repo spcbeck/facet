@@ -113,7 +113,7 @@ module Facet
       rel_path : String,
       size_limit : Int32
 
-    SKIP_DIRS          = Set{".git", ".godot", "builds", ".cache", "node_modules", ".shards"}
+    SKIP_DIRS          = Set{".git", ".godot", ".geode-cache", "builds", ".cache", "node_modules", ".shards"}
     DEFAULT_EXTENSIONS = [".png.import", ".webp.import", ".jpg.import", ".jpeg.import"]
     ORM_REGEX          = /(?:^|_)orm(?:_|\.)/
     ORPHAN_REF_REGEX   = /res:\/\/\.godot\/imported\/[^"\s,\]]+/
@@ -254,7 +254,11 @@ module Facet
 
       bn_lower = File.basename(rel_posix).downcase
       effective_kind = if raw_kind == "3d_auto"
-                         (bn_lower.includes?("normal") || bn_lower.includes?("_nrm")) ? "3d_normal" : "3d_color"
+                         is_norm = bn_lower.includes?("normal") ||
+                                   bn_lower.includes?("_nrm") ||
+                                   bn_lower.includes?("-nrm") ||
+                                   /(?:^|[_\-\/])nor(?:_gl|_dx|_|\.|$)/.matches?(bn_lower)
+                         is_norm ? "3d_normal" : "3d_color"
                        else
                          raw_kind
                        end
@@ -340,6 +344,7 @@ module Facet
       return {text, false} if targets.empty?
 
       in_params = false
+      saw_params = false
       found_keys = Set(String).new
       changed = false
       ends_with_newline = true
@@ -379,6 +384,7 @@ module Facet
             end
           end
           in_params = (stripped == "[params]")
+          saw_params = true if in_params
           out << line
           ends_with_newline = !newline.empty?
           next
@@ -386,8 +392,8 @@ module Facet
 
         if in_params && !stripped.starts_with?(';')
           if eq_idx = stripped.index('=')
-            key = stripped[0...eq_idx]
-            cur_val = stripped[(eq_idx + 1)..]
+            key = stripped[0...eq_idx].strip
+            cur_val = stripped[(eq_idx + 1)..].strip
             if want_val = targets[key]?
               found_keys << key
               if cur_val != want_val
@@ -415,6 +421,14 @@ module Facet
             changed = true
           end
         end
+      elsif !saw_params
+        out << '\n' unless ends_with_newline
+        out << '\n' unless text.empty? || text.ends_with?("\n\n") || text.ends_with?("\r\n\r\n")
+        out << "[params]\n"
+        targets.each do |k, v|
+          out << k << '=' << v << '\n'
+        end
+        changed = true
       end
 
       {out.to_s, changed}

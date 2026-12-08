@@ -57,7 +57,7 @@ require "./facet/report"
 require "./facet/watch"
 
 module Facet
-  VERSION = "0.3.0"
+  VERSION = "0.3.1"
 
   def self.load(path : String, strict : Bool = true) : Document
     Document.load(path, strict: strict)

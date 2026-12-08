@@ -293,7 +293,7 @@ module Facet
               <tbody>
           HTML
 
-        limit = top_n > 0 ? report.assets.size : report.assets.size
+        limit = top_n > 0 ? ::Math.min(top_n, report.assets.size) : report.assets.size
         report.assets.first(limit).each do |row|
           r_cls = row.passed? ? "" : " class=\"row-fail\""
           st = row.passed? ? "PASS" : "FAIL (#{row.error_count}E/#{row.warning_count}W)"

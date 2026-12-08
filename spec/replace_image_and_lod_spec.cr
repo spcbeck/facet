@@ -350,4 +350,57 @@ describe Facet::Transforms::Lod do
       comp_rep.resize.not_nil!.images[0].new_width.should eq(32)
     end
   end
+
+  it "regenerates existing TANGENT attributes when Lod runs with tangents: true" do
+    FacetFixtures.with_temp_dir do |dir|
+      src_glb = File.join(dir, "ship.glb")
+      File.write(src_glb, make_textured_grid_glb(64, 64))
+
+      doc = Facet.load(src_glb, strict: true)
+      prim_before = doc.root.meshes.not_nil![0].primitives[0]
+      v_cnt = doc.root.accessors.not_nil![prim_before.attributes["POSITION"]].count
+      norm_bytes = Bytes.new(v_cnt * 12)
+      v_cnt.times do |vi|
+        IO::ByteFormat::LittleEndian.encode(0.0_f32, norm_bytes[vi * 12, 4])
+        IO::ByteFormat::LittleEndian.encode(0.0_f32, norm_bytes[vi * 12 + 4, 4])
+        IO::ByteFormat::LittleEndian.encode(1.0_f32, norm_bytes[vi * 12 + 8, 4])
+      end
+      prim_before.attributes["NORMAL"] = doc.append_accessor(norm_bytes, Facet::AccessorView::FLOAT, v_cnt, "VEC3")
+
+      Facet::Transforms::Tangents.apply(doc, Facet::Transforms::TangentsOptions.new(all: true))
+      prim_before.attributes.has_key?("TANGENT").should be_true
+
+      # Replace existing TANGENT with sentinel [9.0, 0, 0, 1] to verify overwrite
+      tan_idx = prim_before.attributes["TANGENT"]
+      cnt = doc.root.accessors.not_nil![tan_idx].count
+      sentinel = Bytes.new(cnt * 16)
+      cnt.times do |i|
+        IO::ByteFormat::LittleEndian.encode(9.0_f32, sentinel[i * 16, 4])
+        IO::ByteFormat::LittleEndian.encode(1.0_f32, sentinel[i * 16 + 12, 4])
+      end
+      prim_before.attributes["TANGENT"] = doc.append_accessor(sentinel, Facet::AccessorView::FLOAT, cnt, "VEC4")
+
+      # Give material a normal_texture so Tangents.apply runs on LOD
+      norm_tex_mat = doc.root.materials.not_nil![0]
+      norm_tex_mat.normal_texture = Facet::Schema::NormalTextureInfo.new(index: 0)
+
+      lod_dir = File.join(dir, "lods_tan")
+      Facet::Transforms::Lod.generate(
+        doc,
+        stem: "ship",
+        ext: ".glb",
+        options: Facet::Transforms::LodOptions.new(
+          tiers: Facet::Transforms::Lod.parse_tiers("0.5@32"),
+          tangents: true,
+          output_dir: lod_dir,
+          jobs: 1
+        )
+      )
+
+      lod_doc = Facet.load(File.join(lod_dir, "ship_lod1.glb"), strict: true)
+      lod_tan_idx = lod_doc.root.meshes.not_nil![0].primitives[0].attributes["TANGENT"]
+      tv = lod_doc.accessor_view(lod_tan_idx).not_nil!
+      tv.read_vec4(0).x.should be < 2.0
+    end
+  end
 end

@@ -263,6 +263,11 @@ module Facet
             byte_len = 0
           end
 
+          bv_exts = if exts = view.extensions
+                      filtered = exts.reject { |k, _| k == Schema::Extensions::EXT_MESHOPT }
+                      filtered.empty? ? nil : filtered
+                    end
+
           new_bv = Schema::BufferView.new(
             buffer: 0,
             byte_offset: new_offset,
@@ -270,7 +275,7 @@ module Facet
             byte_stride: view.byte_stride,
             target: view.target,
             name: view.name,
-            extensions: view.extensions,
+            extensions: bv_exts,
             extras: view.extras
           )
           bv_remap[old_idx] = new_views.size
@@ -298,6 +303,23 @@ module Facet
                 end
               end
             end
+          end
+
+          if meshes = root.meshes
+            meshes.each do |mesh|
+              mesh.primitives.each do |prim|
+                Transforms::GraphRefs.remap_primitive_extension_buffer_views(prim.extensions, bv_remap)
+              end
+            end
+          end
+
+          if ext_used = root.extensions_used
+            kept_used = ext_used.reject { |ext| ext == Schema::Extensions::EXT_MESHOPT }
+            root.extensions_used = kept_used.empty? ? nil : kept_used
+          end
+          if ext_req = root.extensions_required
+            kept_req = ext_req.reject { |ext| ext == Schema::Extensions::EXT_MESHOPT }
+            root.extensions_required = kept_req.empty? ? nil : kept_req
           end
 
           bin_bytes = bin_mem.to_slice

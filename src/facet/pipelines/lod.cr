@@ -286,7 +286,7 @@ module Facet
           )
 
           if options.tangents?
-            Tangents.apply(doc)
+            Tangents.apply(doc, Transforms::TangentsOptions.new(overwrite: true))
           end
 
           tier_max_tex = if spec_cap = spec.max_texture_size

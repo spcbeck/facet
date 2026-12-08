@@ -291,4 +291,51 @@ describe "Wave C compiler transforms (collider, instance, scene, skin)" do
       Facet.check(out_glb, Facet::Checker::CheckConfig.new(deep: true)).passed?.should be_true
     end
   end
+
+  it "preserves child world transforms when baking negative scales down a hierarchy" do
+    FacetFixtures.with_temp_dir do |dir|
+      io = IO::Memory.new
+      [{1.0_f32, 0.0_f32, 0.0_f32}, {2.0_f32, 0.0_f32, 0.0_f32}, {1.0_f32, 1.0_f32, 0.0_f32}].each do |(x, y, z)|
+        io.write_bytes(x, IO::ByteFormat::LittleEndian)
+        io.write_bytes(y, IO::ByteFormat::LittleEndian)
+        io.write_bytes(z, IO::ByteFormat::LittleEndian)
+      end
+      bin = io.to_slice
+      gltf = {
+        asset:  {version: "2.0"},
+        scene:  0,
+        scenes: [{nodes: [0]}],
+        nodes:  [
+          {name: "ParentMirror", scale: [-1.0, 1.0, 1.0], children: [1]},
+          {name: "ChildMesh", translation: [2.0, 3.0, 0.0], mesh: 0},
+        ],
+        meshes: [{
+          name:       "Tri",
+          primitives: [{attributes: {POSITION: 0}, mode: 4}],
+        }],
+        accessors: [
+          {bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [1.0, 0.0, 0.0], max: [2.0, 1.0, 0.0]},
+        ],
+        bufferViews: [{buffer: 0, byteOffset: 0, byteLength: bin.size}],
+        buffers:     [{uri: "hier.bin", byteLength: bin.size}],
+      }
+      in_glb = pack_gltf_json_and_bin(dir, "hier", gltf, bin)
+      doc = Facet.load(in_glb, strict: true)
+
+      Facet::Transforms::Scene.apply(doc, Facet::Transforms::SceneOptions.new(bake_negative_scale: true))
+
+      nodes = doc.root.nodes.not_nil!
+      parent_m = Facet::Math::Mat4.from_trs(Facet::Math::Vec3.new, Facet::Math::Quat.identity, Facet::Math::Vec3.new(1.0, 1.0, 1.0))
+      child_m = Facet::Math::Mat4.from_array(nodes[1].matrix.not_nil!)
+      child_m.det3x3.should be > 0.0
+      (nodes[0].scale.not_nil![0]).should be > 0.0
+
+      pv = doc.accessor_view(doc.root.meshes.not_nil![nodes[1].mesh.not_nil!].primitives[0].attributes["POSITION"]).not_nil!
+      world_v0 = (parent_m * child_m).transform_point(pv.read_vec3(0))
+      # Original: parent (-1,1,1) * (child_trans(2,3,0) + (1,0,0)) = (-3, 3, 0)
+      world_v0.x.should be_close(-3.0, 1e-5)
+      world_v0.y.should be_close(3.0, 1e-5)
+      world_v0.z.should be_close(0.0, 1e-5)
+    end
+  end
 end

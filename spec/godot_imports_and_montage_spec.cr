@@ -300,4 +300,45 @@ describe "facet godot-imports and facet montage" do
       info.height.should eq(124)
     end
   end
+
+  it "appends missing [params] header and detects _nor_gl as 3d_normal" do
+    FacetFixtures.with_temp_dir do |dir|
+      proj = File.join(dir, "proj")
+      tex_dir = File.join(proj, "textures")
+      FileUtils.mkdir_p(tex_dir)
+      File.write(File.join(proj, "project.godot"), "config_version=5\n")
+
+      nor_png = File.join(tex_dir, "hull_nor_gl.png")
+      File.write(nor_png, FacetFixtures.make_png(64, 64))
+      File.write("#{nor_png}.import", "[remap]\nimporter=\"texture\"\n")
+
+      cfg_path = File.join(proj, "godot_imports.json")
+      File.write(cfg_path, %({"defaults": {"kind": "3d_auto", "compress_mode": 2, "mipmaps": true, "max_size": 2048}}))
+
+      out_io = IO::Memory.new
+      err_io = IO::Memory.new
+      rc = Facet::CLI.run(
+        ["godot-imports", tex_dir, "--config", cfg_path, "--project-root", proj, "--json"],
+        out_io,
+        err_io
+      )
+      rc.should eq(0)
+      rep = Facet::GodotImports::GodotImportsReport.from_json(out_io.to_s)
+      rep.modified_files.should eq(1)
+      rep.by_kind["3d_normal"]?.should eq(1)
+
+      txt = File.read("#{nor_png}.import")
+      txt.should contain("[params]\n")
+      txt.should contain("compress/normal_map=1")
+      txt.should contain("compress/mode=2")
+
+      # Re-checking passes cleanly
+      out_io.clear
+      Facet::CLI.run(
+        ["godot-imports", tex_dir, "--config", cfg_path, "--project-root", proj, "--check", "--json"],
+        out_io,
+        err_io
+      ).should eq(0)
+    end
+  end
 end
