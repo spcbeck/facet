@@ -341,4 +341,63 @@ describe "facet godot-imports and facet montage" do
       ).should eq(0)
     end
   end
+
+  it "preserves live Godot 4 .md5 sidecars during orphan pruning while removing dead .md5 and .ctex files" do
+    FacetFixtures.with_temp_dir do |proj|
+      File.write(File.join(proj, "project.godot"), "config_version=5\n")
+      tex_dir = File.join(proj, "assets", "textures")
+      imp_dir = File.join(proj, ".godot", "imported")
+      [tex_dir, imp_dir].each { |d| Dir.mkdir_p(d) }
+
+      live_png = File.join(tex_dir, "hull_basecolor.png")
+      File.write(live_png, FacetFixtures.make_png(64, 64))
+      hash_hex = "0123456789abcdef0123456789abcdef"
+      dead_hex = "fedcba9876543210fedcba9876543210"
+
+      File.write(
+        "#{live_png}.import",
+        <<-IMP
+          [remap]
+          importer="texture"
+          path="res://.godot/imported/hull_basecolor.png-#{hash_hex}.s3tc.ctex"
+
+          [deps]
+          source_file="res://assets/textures/hull_basecolor.png"
+          dest_files=["res://.godot/imported/hull_basecolor.png-#{hash_hex}.s3tc.ctex", "res://.godot/imported/hull_basecolor.png-#{hash_hex}.etc2.ctex"]
+
+          [params]
+          compress/mode=2
+          compress/normal_map=0
+          mipmaps/generate=true
+          process/size_limit=0
+          IMP
+      )
+
+      live_s3tc = File.join(imp_dir, "hull_basecolor.png-#{hash_hex}.s3tc.ctex")
+      live_md5 = File.join(imp_dir, "hull_basecolor.png-#{hash_hex}.md5")
+      dead_md5 = File.join(imp_dir, "deleted_ship.png-#{dead_hex}.md5")
+      dead_ctex = File.join(imp_dir, "deleted_ship.png-#{dead_hex}.ctex")
+      [live_s3tc, live_md5, dead_md5, dead_ctex].each { |p| File.write(p, "data") }
+
+      cfg_path = File.join(proj, "godot_imports.json")
+      File.write(cfg_path, %({"defaults": {"kind": "3d_auto", "compress_mode": 2, "mipmaps": true, "max_size": 2048}}))
+
+      out_io = IO::Memory.new
+      err_io = IO::Memory.new
+      rc = Facet::CLI.run(
+        ["godot-imports", tex_dir, "--config", cfg_path, "--project-root", proj, "--prune-orphans", "--json"],
+        out_io,
+        err_io
+      )
+      rc.should eq(0)
+      rep = Facet::GodotImports::GodotImportsReport.from_json(out_io.to_s)
+      rep.orphans_found.should eq(2)
+      rep.orphans_removed.should eq(2)
+
+      File.exists?(live_s3tc).should be_true
+      File.exists?(live_md5).should be_true
+      File.exists?(dead_md5).should be_false
+      File.exists?(dead_ctex).should be_false
+    end
+  end
 end

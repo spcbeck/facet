@@ -528,7 +528,11 @@ module Facet
       all_imports.each do |imp|
         txt = File.read(imp)
         txt.scan(ORPHAN_REF_REGEX) do |md|
-          referenced << md[0]
+          uri = md[0]
+          referenced << uri
+          if md5_match = /\A(res:\/\/\.godot\/imported\/.+-[0-9a-f]{32})\./i.match(uri)
+            referenced << "#{md5_match[1]}.md5"
+          end
         end
       end
 
