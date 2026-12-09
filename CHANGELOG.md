@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Added
+- Linear peak-preserving emissive texture downsampling (`Facet::Transforms::Resize`).
 - External URI path traversal protection in `Facet::Document.resolve_uri_path` and `Facet::Checker` (`UNSAFE_URI` diagnostics for escaping paths, URI schemes, percent-encoded traversal, absolute paths, null bytes, and external symlinks), plus `spec/uri_safety_spec.cr`.
 - GitHub Actions workflows (`.github/workflows/ci.yml` for formatting, Ameba lint, Linux/macOS native builds, standard and `-Dexecution_context` specs; `.github/workflows/release.yml` for tagged `v*` binary releases).
 - Documented all 37 CLI subcommands, `ext/basisu` build requirements, and shell completions in `README.md`.
