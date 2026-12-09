@@ -25,6 +25,8 @@ module Facet
       property simplify_ratio : Float64?
       property simplify_error : Float64?
       property simplify_lock_border : Bool?
+      property simplify_skip_materials : Array(String)?
+      property simplify_protect_prefixes : Array(String)?
       property tangents : Bool?
       property prune : Bool?
       property strip_default_extensions : Bool?
@@ -43,6 +45,7 @@ module Facet
       property renormalize_normals : Bool?
       property quantize : Bool?
       property compress : Bool?
+      property emit_lods : Bool?
       property lod_tiers : String?
       property lod_error : Float64?
       property lod_lock_border : Bool?
@@ -52,6 +55,9 @@ module Facet
       property lod_preserve_markers : Array(String)?
       property lod_preserve_materials : Array(String)?
       property lod_merge_identical_anims : Bool?
+      property lod_skip_materials : Array(String)?
+      property lod_protect_prefixes : Array(String)?
+      property lod_output_dir : String?
 
       def initialize(
         @match : String? = nil,
@@ -74,6 +80,8 @@ module Facet
         @simplify_ratio : Float64? = nil,
         @simplify_error : Float64? = nil,
         @simplify_lock_border : Bool? = nil,
+        @simplify_skip_materials : Array(String)? = nil,
+        @simplify_protect_prefixes : Array(String)? = nil,
         @tangents : Bool? = nil,
         @prune : Bool? = nil,
         @strip_default_extensions : Bool? = nil,
@@ -92,6 +100,7 @@ module Facet
         @renormalize_normals : Bool? = nil,
         @quantize : Bool? = nil,
         @compress : Bool? = nil,
+        @emit_lods : Bool? = nil,
         @lod_tiers : String? = nil,
         @lod_error : Float64? = nil,
         @lod_lock_border : Bool? = nil,
@@ -101,6 +110,9 @@ module Facet
         @lod_preserve_markers : Array(String)? = nil,
         @lod_preserve_materials : Array(String)? = nil,
         @lod_merge_identical_anims : Bool? = nil,
+        @lod_skip_materials : Array(String)? = nil,
+        @lod_protect_prefixes : Array(String)? = nil,
+        @lod_output_dir : String? = nil,
       )
       end
     end
@@ -182,6 +194,8 @@ module Facet
       simp_ratio = cli_set.includes?("simplify_ratio") ? cli_overrides.simplify_ratio : (merged.simplify_ratio || cli_overrides.simplify_ratio)
       simp_err = cli_set.includes?("simplify_error") ? cli_overrides.simplify_error : (merged.simplify_error || cli_overrides.simplify_error)
       simp_lock = cli_set.includes?("simplify_lock_border") ? cli_overrides.simplify_lock_border? : (merged.simplify_lock_border.nil? ? cli_overrides.simplify_lock_border? : merged.simplify_lock_border == true)
+      simp_skip_mats = cli_set.includes?("skip_materials") ? cli_overrides.simplify_skip_materials : (merged.simplify_skip_materials || cli_overrides.simplify_skip_materials)
+      simp_prot_prefs = cli_set.includes?("protect_prefixes") ? cli_overrides.simplify_protect_prefixes : (merged.simplify_protect_prefixes || cli_overrides.simplify_protect_prefixes)
       tangents = cli_set.includes?("tangents") ? cli_overrides.tangents? : (merged.tangents.nil? ? cli_overrides.tangents? : merged.tangents == true)
       prune = cli_set.includes?("prune") ? cli_overrides.prune? : (merged.prune.nil? ? cli_overrides.prune? : merged.prune == true)
       strip_ext = cli_set.includes?("strip_default_extensions") ? cli_overrides.strip_default_extensions? : (merged.strip_default_extensions.nil? ? cli_overrides.strip_default_extensions? : merged.strip_default_extensions == true)
@@ -204,6 +218,33 @@ module Facet
       quantize = cli_set.includes?("quantize") ? cli_overrides.quantize? : (merged.quantize.nil? ? cli_overrides.quantize? : merged.quantize == true)
       compress = cli_set.includes?("compress") ? cli_overrides.compress? : (merged.compress.nil? ? cli_overrides.compress? : merged.compress == true)
 
+      lod_tiers = cli_set.includes?("lod_tiers") ? cli_overrides.lod_tiers : (merged.lod_tiers || cli_overrides.lod_tiers)
+      has_lod_tiers = !lod_tiers.nil? && !lod_tiers.strip.empty?
+      emit_lods = if cli_set.includes?("emit_lods")
+                    if !cli_overrides.emit_lods?
+                      false
+                    elsif cli_set.includes?("lod_tiers") || merged.emit_lods == true
+                      true
+                    else
+                      has_lod_tiers
+                    end
+                  elsif !merged.emit_lods.nil?
+                    merged.emit_lods == true
+                  else
+                    has_lod_tiers
+                  end
+      lod_err = cli_set.includes?("lod_error") ? cli_overrides.lod_error : (merged.lod_error || cli_overrides.lod_error)
+      lod_lock = cli_set.includes?("lod_lock_border") ? cli_overrides.lod_lock_border? : (merged.lod_lock_border.nil? ? cli_overrides.lod_lock_border? : merged.lod_lock_border == true)
+      lod_join = merged.lod_join.nil? ? (join || cli_overrides.lod_join?) : (merged.lod_join == true)
+      lod_p_pref = merged.lod_preserve_prefixes || p_pref
+      lod_p_globs = merged.lod_preserve_globs || p_globs
+      lod_p_markers = merged.lod_preserve_markers || p_markers
+      lod_p_mats = merged.lod_preserve_materials || p_mats
+      lod_merge_anim = merged.lod_merge_identical_anims.nil? ? merge_anim : (merged.lod_merge_identical_anims == true)
+      lod_skip_mats = cli_set.includes?("skip_materials") ? cli_overrides.lod_skip_materials : (merged.lod_skip_materials || simp_skip_mats)
+      lod_prot_prefs = cli_set.includes?("protect_prefixes") ? cli_overrides.lod_protect_prefixes : (merged.lod_protect_prefixes || simp_prot_prefs)
+      lod_out_dir = cli_set.includes?("lod_output_dir") ? cli_overrides.lod_output_dir : (merged.lod_output_dir || cli_overrides.lod_output_dir)
+
       Transforms::OptimizeOptions.new(
         dedup: dedup,
         join: join,
@@ -220,6 +261,8 @@ module Facet
         simplify_ratio: simp_ratio,
         simplify_error: simp_err,
         simplify_lock_border: simp_lock,
+        simplify_skip_materials: simp_skip_mats,
+        simplify_protect_prefixes: simp_prot_prefs,
         tangents: tangents,
         reorder: reorder,
         anim_resample: anim_resample,
@@ -245,6 +288,19 @@ module Facet
         normalize_scale_to: cli_overrides.normalize_scale_to,
         quantize: quantize,
         compress: compress,
+        emit_lods: emit_lods,
+        lod_tiers: lod_tiers,
+        lod_error: lod_err,
+        lod_lock_border: lod_lock,
+        lod_join: lod_join,
+        lod_preserve_prefixes: lod_p_pref,
+        lod_preserve_globs: lod_p_globs,
+        lod_preserve_markers: lod_p_markers,
+        lod_preserve_materials: lod_p_mats,
+        lod_merge_identical_anims: lod_merge_anim,
+        lod_skip_materials: lod_skip_mats,
+        lod_protect_prefixes: lod_prot_prefs,
+        lod_output_dir: lod_out_dir,
         jobs: cli_overrides.jobs
       )
     end
@@ -295,6 +351,8 @@ module Facet
       tangents = cli_set.includes?("tangents") ? cli_overrides.tangents? : (merged.tangents.nil? ? cli_overrides.tangents? : merged.tangents == true)
       quantize = cli_set.includes?("quantize") ? cli_overrides.quantize? : (merged.quantize.nil? ? cli_overrides.quantize? : merged.quantize == true)
       compress = cli_set.includes?("compress") ? cli_overrides.compress? : (merged.compress.nil? ? cli_overrides.compress? : merged.compress == true)
+      skip_mats = cli_set.includes?("skip_materials") ? cli_overrides.skip_materials : (merged.lod_skip_materials || merged.simplify_skip_materials || cli_overrides.skip_materials)
+      prot_prefs = cli_set.includes?("protect_prefixes") ? cli_overrides.protect_prefixes : (merged.lod_protect_prefixes || merged.simplify_protect_prefixes || cli_overrides.protect_prefixes)
 
       Transforms::LodOptions.new(
         tiers: tiers,
@@ -324,6 +382,8 @@ module Facet
         tangents: tangents,
         quantize: quantize,
         compress: compress,
+        skip_materials: skip_mats,
+        protect_prefixes: prot_prefs,
         output_dir: cli_overrides.output_dir,
         jobs: cli_overrides.jobs
       )
@@ -386,6 +446,8 @@ module Facet
       dst.simplify_ratio = src.simplify_ratio unless src.simplify_ratio.nil?
       dst.simplify_error = src.simplify_error unless src.simplify_error.nil?
       dst.simplify_lock_border = src.simplify_lock_border unless src.simplify_lock_border.nil?
+      dst.simplify_skip_materials = src.simplify_skip_materials unless src.simplify_skip_materials.nil?
+      dst.simplify_protect_prefixes = src.simplify_protect_prefixes unless src.simplify_protect_prefixes.nil?
       dst.tangents = src.tangents unless src.tangents.nil?
       dst.prune = src.prune unless src.prune.nil?
       dst.strip_default_extensions = src.strip_default_extensions unless src.strip_default_extensions.nil?
@@ -404,6 +466,7 @@ module Facet
       dst.renormalize_normals = src.renormalize_normals unless src.renormalize_normals.nil?
       dst.quantize = src.quantize unless src.quantize.nil?
       dst.compress = src.compress unless src.compress.nil?
+      dst.emit_lods = src.emit_lods unless src.emit_lods.nil?
       dst.lod_tiers = src.lod_tiers unless src.lod_tiers.nil?
       dst.lod_error = src.lod_error unless src.lod_error.nil?
       dst.lod_lock_border = src.lod_lock_border unless src.lod_lock_border.nil?
@@ -413,6 +476,9 @@ module Facet
       dst.lod_preserve_markers = src.lod_preserve_markers unless src.lod_preserve_markers.nil?
       dst.lod_preserve_materials = src.lod_preserve_materials unless src.lod_preserve_materials.nil?
       dst.lod_merge_identical_anims = src.lod_merge_identical_anims unless src.lod_merge_identical_anims.nil?
+      dst.lod_skip_materials = src.lod_skip_materials unless src.lod_skip_materials.nil?
+      dst.lod_protect_prefixes = src.lod_protect_prefixes unless src.lod_protect_prefixes.nil?
+      dst.lod_output_dir = src.lod_output_dir unless src.lod_output_dir.nil?
     end
   end
 end

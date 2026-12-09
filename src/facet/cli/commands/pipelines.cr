@@ -19,6 +19,8 @@ module Facet
       simplify_ratio : Float64? = nil
       simplify_error = 0.01
       simplify_lock_border = false
+      simplify_skip_materials = [] of String
+      simplify_protect_prefixes = [] of String
       tangents = false
       reorder = true
       anim_resample = false
@@ -44,6 +46,22 @@ module Facet
       normalize_scale_to : Float64? = nil
       quantize = false
       compress = false
+      emit_lods = false
+      lod_tiers : String? = nil
+      lod_error = 0.01
+      lod_lock_border = false
+      lod_output_dir : String? = nil
+
+      expanded_args = [] of String
+      args.each do |arg|
+        if arg.starts_with?("--emit-lods=")
+          spec_val = arg[12..]
+          expanded_args << "--emit-lods"
+          expanded_args << "--lod-tiers" << spec_val unless spec_val.empty?
+        else
+          expanded_args << arg
+        end
+      end
 
       cmd = CommandParser.new("optimize", "Usage: facet optimize <input...> (-o <output> | --in-place) [options]")
       cmd.add_output("Output file or directory")
@@ -88,6 +106,22 @@ module Facet
         end
       end
       cmd.parser.on("--lock-border", "Lock topological mesh borders during simplification") { simplify_lock_border = true; cli_set << "simplify_lock_border" }
+      cmd.parser.on("--skip-materials LIST", "Comma-separated/repeatable material name globs protected from simplification") do |v|
+        v.split(',').each { |item| s = item.strip; simplify_skip_materials << s unless s.empty? }
+        cli_set << "skip_materials"
+      end
+      cmd.parser.on("--skip-material GLOB", "Material name glob protected from simplification (repeatable)") do |v|
+        simplify_skip_materials << v unless v.empty?
+        cli_set << "skip_materials"
+      end
+      cmd.parser.on("--protect-prefixes LIST", "Comma-separated/repeatable node/mesh prefixes protected from simplification") do |v|
+        v.split(',').each { |item| s = item.strip; simplify_protect_prefixes << s unless s.empty? }
+        cli_set << "protect_prefixes"
+      end
+      cmd.parser.on("--protect-prefix PREFIX", "Node/mesh prefix protected from simplification (repeatable)") do |v|
+        simplify_protect_prefixes << v unless v.empty?
+        cli_set << "protect_prefixes"
+      end
       cmd.parser.on("--tangents", "Generate VEC4 TANGENT attributes on normal-mapped primitives") { tangents = true; cli_set << "tangents" }
       cmd.parser.on("--no-reorder", "Skip vertex-cache, overdraw, and vertex-fetch reordering") { reorder = false; cli_set << "reorder" }
       cmd.parser.on("--anim-resample", "Resample redundant linear keyframes in animation clips") { anim_resample = true; cli_set << "anim_resample" }
@@ -183,10 +217,32 @@ module Facet
       end
       cmd.parser.on("--quantize", "Apply KHR_mesh_quantization to geometry attributes") { quantize = true; cli_set << "quantize" }
       cmd.parser.on("--compress", "Apply EXT_meshopt_compression (quantize + encode geometry)") { compress = true; cli_set << "compress" }
+      cmd.parser.on("--emit-lods", "Emit _lod1/_lod2 files in the same pass without re-decoding GLBs") { emit_lods = true; cli_set << "emit_lods" }
+      cmd.parser.on("--no-emit-lods", "Suppress config-driven LOD emission during optimize") { emit_lods = false; cli_set << "emit_lods" }
+      cmd.parser.on("--lod-tiers SPEC", "LOD tiers when emitting LODs (e.g. 0.5@1024,0.25@512; implies --emit-lods)") do |v|
+        Transforms::Lod.parse_tiers(v)
+        lod_tiers = v
+        emit_lods = true
+        cli_set << "lod_tiers"
+        cli_set << "emit_lods"
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --lod-tiers value: #{v}")
+      end
+      cmd.parser.on("--lod-error E", "Max relative error for emitted LODs (default: 0.01)") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0
+          lod_error = val
+          cli_set << "lod_error"
+        else
+          cmd.fail("Invalid --lod-error value: #{v}")
+        end
+      end
+      cmd.parser.on("--lod-lock-border", "Lock topological mesh borders for emitted LODs") { lod_lock_border = true; cli_set << "lod_lock_border" }
+      cmd.parser.on("--lod-output-dir DIR", "Directory for emitted _lodN files (default: beside output)") { |v| lod_output_dir = v; cli_set << "lod_output_dir" }
       cmd.parser.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
       cmd.add_jobs("Parallel worker count for directory batch mode (default: CPU count)")
       cmd.add_json
-      if code = cmd.parse(args, stdout, stderr)
+      if code = cmd.parse(expanded_args, stdout, stderr)
         return code
       end
 
@@ -213,6 +269,8 @@ module Facet
         simplify_ratio: simplify_ratio,
         simplify_error: simplify_error,
         simplify_lock_border: simplify_lock_border,
+        simplify_skip_materials: simplify_skip_materials,
+        simplify_protect_prefixes: simplify_protect_prefixes,
         tangents: tangents,
         reorder: reorder,
         anim_resample: anim_resample,
@@ -236,7 +294,14 @@ module Facet
         normalize_ground: normalize_ground,
         normalize_scale_to: normalize_scale_to,
         quantize: quantize,
-        compress: compress
+        compress: compress,
+        emit_lods: emit_lods,
+        lod_tiers: lod_tiers,
+        lod_error: lod_error,
+        lod_lock_border: lod_lock_border,
+        lod_skip_materials: simplify_skip_materials,
+        lod_protect_prefixes: simplify_protect_prefixes,
+        lod_output_dir: lod_output_dir
       )
 
       pipe_cfg = config_path.try { |path| PipelineConfig.load(path) }
@@ -255,6 +320,12 @@ module Facet
         else
           stdout.puts "Optimized #{report.input} -> #{report.output}"
           stdout.puts "  Size: #{format_bytes(report.input_bytes)} -> #{format_bytes(report.output_bytes)} (saved #{format_bytes(report.saved_bytes)}, #{report.saved_percent}%)"
+          if lod_rep = report.lod
+            stdout.puts "  Emitted #{lod_rep.tiers.size} LOD tier(s):"
+            lod_rep.tiers.each do |t|
+              stdout.puts "    LOD#{t.tier} (ratio=#{t.ratio}): #{t.output} (tris #{t.triangles_after}, #{format_bytes(t.bytes_after)})"
+            end
+          end
         end
       else
         resolver : Proc(String, Transforms::OptimizeOptions)? = nil
@@ -276,7 +347,8 @@ module Facet
           stdout.puts batch.to_json
         else
           dest_label = in_place ? "(in-place)" : dest
-          stdout.puts "Optimized #{batch.total_files} file(s) -> #{dest_label} in #{batch.duration_ms} ms"
+          lod_note = batch.lod_outputs_generated > 0 ? ", emitted #{batch.lod_outputs_generated} LOD file(s)" : ""
+          stdout.puts "Optimized #{batch.total_files} file(s) -> #{dest_label}#{lod_note} in #{batch.duration_ms} ms"
           stdout.puts "  Total size: #{format_bytes(batch.input_bytes)} -> #{format_bytes(batch.output_bytes)} (saved #{batch.saved_percent}%)"
         end
       end
@@ -314,6 +386,8 @@ module Facet
       tangents = false
       quantize = false
       compress = false
+      skip_materials = [] of String
+      protect_prefixes = [] of String
 
       cmd = CommandParser.new("lod", "Usage: facet lod <input...> [options]")
       cmd.parser.on("-o DIR", "--output-dir=DIR", "Output directory for _lodN files (default: same directory as input)") { |v| output_dir = v }
@@ -399,6 +473,22 @@ module Facet
       cmd.parser.on("--tangents", "Regenerate VEC4 TANGENT attributes after simplification") { tangents = true; cli_set << "tangents" }
       cmd.parser.on("--quantize", "Apply KHR_mesh_quantization to each generated LOD") { quantize = true; cli_set << "quantize" }
       cmd.parser.on("--compress", "Apply EXT_meshopt_compression to each generated LOD") { compress = true; cli_set << "compress" }
+      cmd.parser.on("--skip-materials LIST", "Comma-separated/repeatable material name globs protected from simplification") do |v|
+        v.split(',').each { |item| s = item.strip; skip_materials << s unless s.empty? }
+        cli_set << "skip_materials"
+      end
+      cmd.parser.on("--skip-material GLOB", "Material name glob protected from simplification (repeatable)") do |v|
+        skip_materials << v unless v.empty?
+        cli_set << "skip_materials"
+      end
+      cmd.parser.on("--protect-prefixes LIST", "Comma-separated/repeatable node/mesh prefixes protected from simplification") do |v|
+        v.split(',').each { |item| s = item.strip; protect_prefixes << s unless s.empty? }
+        cli_set << "protect_prefixes"
+      end
+      cmd.parser.on("--protect-prefix PREFIX", "Node/mesh prefix protected from simplification (repeatable)") do |v|
+        protect_prefixes << v unless v.empty?
+        cli_set << "protect_prefixes"
+      end
       cmd.add_jobs("Parallel worker count for batch mode (default: CPU count)")
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
@@ -437,6 +527,8 @@ module Facet
         tangents: tangents,
         quantize: quantize,
         compress: compress,
+        skip_materials: skip_materials,
+        protect_prefixes: protect_prefixes,
         output_dir: output_dir
       )
       pipe_cfg = config_path.try { |path| PipelineConfig.load(path) }

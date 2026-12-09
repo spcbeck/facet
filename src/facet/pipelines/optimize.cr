@@ -18,6 +18,8 @@ module Facet
       getter simplify_ratio : Float64?
       getter simplify_error : Float64
       getter? simplify_lock_border : Bool
+      getter simplify_skip_materials : Array(String)
+      getter simplify_protect_prefixes : Array(String)
       getter? tangents : Bool
       getter? reorder : Bool
       getter? anim_resample : Bool
@@ -43,6 +45,19 @@ module Facet
       getter normalize_scale_to : Float64?
       getter? quantize : Bool
       getter? compress : Bool
+      getter? emit_lods : Bool
+      getter lod_tiers : String?
+      getter lod_error : Float64
+      getter? lod_lock_border : Bool
+      getter? lod_join : Bool
+      getter lod_preserve_prefixes : Array(String)
+      getter lod_preserve_globs : Array(String)
+      getter lod_preserve_markers : Array(String)
+      getter lod_preserve_materials : Array(String)
+      getter? lod_merge_identical_anims : Bool
+      getter lod_skip_materials : Array(String)
+      getter lod_protect_prefixes : Array(String)
+      getter lod_output_dir : String?
       getter jobs : Int32?
 
       def initialize(
@@ -61,6 +76,8 @@ module Facet
         @simplify_ratio : Float64? = nil,
         @simplify_error : Float64 = 0.01,
         @simplify_lock_border : Bool = false,
+        @simplify_skip_materials : Array(String) = [] of String,
+        @simplify_protect_prefixes : Array(String) = [] of String,
         @tangents : Bool = false,
         @reorder : Bool = true,
         @anim_resample : Bool = false,
@@ -86,6 +103,19 @@ module Facet
         @normalize_scale_to : Float64? = nil,
         @quantize : Bool = false,
         @compress : Bool = false,
+        @emit_lods : Bool = false,
+        @lod_tiers : String? = nil,
+        @lod_error : Float64 = 0.01,
+        @lod_lock_border : Bool = false,
+        @lod_join : Bool = false,
+        @lod_preserve_prefixes : Array(String) = [] of String,
+        @lod_preserve_globs : Array(String) = [] of String,
+        @lod_preserve_markers : Array(String) = [] of String,
+        @lod_preserve_materials : Array(String) = [] of String,
+        @lod_merge_identical_anims : Bool = false,
+        @lod_skip_materials : Array(String) = [] of String,
+        @lod_protect_prefixes : Array(String) = [] of String,
+        @lod_output_dir : String? = nil,
         @jobs : Int32? = nil,
       )
       end
@@ -96,13 +126,17 @@ module Facet
           @join_preserve_prefixes, @join_preserve_nodes, @join_preserve_globs,
           @join_preserve_markers, @join_preserve_materials, @join_merge_identical_anims,
           @weld, @weld_tolerance, @simplify_ratio, @simplify_error, @simplify_lock_border,
+          @simplify_skip_materials, @simplify_protect_prefixes,
           @tangents, @reorder, @anim_resample, @anim_tolerance, @prune,
           @strip_default_extensions, @resize_max_size, @resize_format, @resize_quality,
           @resize_filter, @resize_pow2, @resize_lossless, @resize_lossless_data,
           @resize_ktx2_mode, @resize_color_max_size, @resize_normal_max_size,
           @resize_orm_max_size, @resize_emissive_max_size, @resize_renormalize_normals,
           @normalize, @normalize_center, @normalize_ground, @normalize_scale_to,
-          @quantize, @compress,
+          @quantize, @compress, @emit_lods, @lod_tiers, @lod_error, @lod_lock_border,
+          @lod_join, @lod_preserve_prefixes, @lod_preserve_globs, @lod_preserve_markers,
+          @lod_preserve_materials, @lod_merge_identical_anims, @lod_skip_materials,
+          @lod_protect_prefixes, @lod_output_dir,
         }.to_s
       end
     end
@@ -128,6 +162,8 @@ module Facet
       getter quantize : QuantizeReport?
       getter compress : CompressReport?
       getter prune : PruneReport?
+      @[JSON::Field(emit_null: false)]
+      getter lod : LodReport? = nil
 
       def initialize(
         @input : String,
@@ -148,6 +184,7 @@ module Facet
         @quantize : QuantizeReport? = nil,
         @compress : CompressReport? = nil,
         @prune : PruneReport? = nil,
+        @lod : LodReport? = nil,
       )
       end
     end
@@ -162,6 +199,7 @@ module Facet
       getter saved_percent : Float64
       getter duration_ms : Float64
       getter reports : Array(OptimizeReport)
+      getter lod_outputs_generated : Int32 = 0
 
       def initialize(
         @total_files : Int32,
@@ -171,20 +209,41 @@ module Facet
         @saved_percent : Float64,
         @duration_ms : Float64,
         @reports : Array(OptimizeReport),
+        @lod_outputs_generated : Int32 = 0,
       )
       end
     end
 
     module Optimize
+      private record GeometryReports,
+        dedup : DedupReport?,
+        join : JoinReport?,
+        weld : WeldReport?,
+        simplify : SimplifyReport?,
+        tangents : TangentsReport?,
+        reorder : ReorderReport?,
+        normalize : NormalizeReport?,
+        anim : AnimReport?
+
+      private def self.should_emit_lods?(input_path : String, options : OptimizeOptions) : Bool
+        return false if Lod.lod_tier_file?(input_path)
+        return true if options.emit_lods?
+        if spec = options.lod_tiers
+          return !spec.strip.empty?
+        end
+        false
+      end
+
       def self.run(
         input_path : String,
         output_path : String,
         options : OptimizeOptions = OptimizeOptions.new,
         cache_dir : String? = nil,
       ) : OptimizeReport
+        will_emit_lods = should_emit_lods?(input_path, options)
         cache_key : String? = nil
         out_ext = File.extname(output_path).downcase
-        if cdir = cache_dir
+        if !will_emit_lods && (cdir = cache_dir)
           if out_ext != ".gltf" && File.file?(input_path)
             sig = "#{options.cache_signature}|ext=#{out_ext}"
             k = Cache.build_key("optimize", input_path, sig)
@@ -210,7 +269,8 @@ module Facet
                   normalize: cached.normalize,
                   quantize: cached.quantize,
                   compress: cached.compress,
-                  prune: cached.prune
+                  prune: cached.prune,
+                  lod: cached.lod
                 )
               rescue JSON::Error
               end
@@ -220,11 +280,63 @@ module Facet
 
         doc = Document.load(input_path, strict: true)
         file_bytes = File.size(input_path).to_i64
-        in_memory_rep = apply(doc, options, input_label: input_path, output_label: output_path, input_bytes: file_bytes)
+
+        geom_reps = apply_geometry_and_scene(doc, options)
+        lod_base_doc = will_emit_lods ? doc.deep_clone : nil
+        resize_rep, prune_rep, quant_rep, comp_rep = apply_textures_and_finalize(doc, options, file_bytes)
 
         output_bytes = Packer.save_document(doc, output_path)
         saved_bytes = file_bytes - output_bytes
         saved_percent = file_bytes > 0 ? ((saved_bytes.to_f64 / file_bytes.to_f64) * 100.0).round(2) : 0.0
+
+        lod_rep : LodReport? = nil
+        if lod_doc = lod_base_doc
+          tiers_spec = if spec = options.lod_tiers
+                         spec.strip.empty? ? "0.5,0.25" : spec
+                       else
+                         "0.5,0.25"
+                       end
+          tiers = Lod.parse_tiers(tiers_spec)
+          ext = File.extname(output_path)
+          stem = File.basename(output_path, ext)
+          lod_dir = options.lod_output_dir || File.dirname(output_path)
+          skip_mats = options.lod_skip_materials.empty? ? options.simplify_skip_materials : options.lod_skip_materials
+          prot_prefs = options.lod_protect_prefixes.empty? ? options.simplify_protect_prefixes : options.lod_protect_prefixes
+          lod_opts = LodOptions.new(
+            tiers: tiers,
+            error: options.lod_error,
+            lock_border: options.lod_lock_border?,
+            weld: !options.weld?,
+            join: options.lod_join?,
+            preserve_prefixes: options.lod_preserve_prefixes,
+            preserve_nodes: options.join_preserve_nodes,
+            preserve_globs: options.lod_preserve_globs,
+            preserve_markers: options.lod_preserve_markers,
+            preserve_materials: options.lod_preserve_materials,
+            merge_identical_anims: options.lod_merge_identical_anims?,
+            texture_format: options.resize_format,
+            texture_quality: options.resize_quality,
+            texture_filter: options.resize_filter,
+            pow2: options.resize_pow2?,
+            lossless: options.resize_lossless?,
+            lossless_data: options.resize_lossless_data?,
+            ktx2_mode: options.resize_ktx2_mode,
+            renormalize_normals: options.resize_renormalize_normals?,
+            max_texture_size: options.resize_max_size,
+            color_max_size: options.resize_color_max_size,
+            normal_max_size: options.resize_normal_max_size,
+            orm_max_size: options.resize_orm_max_size,
+            emissive_max_size: options.resize_emissive_max_size,
+            tangents: options.tangents?,
+            quantize: options.quantize?,
+            compress: options.compress?,
+            skip_materials: skip_mats,
+            protect_prefixes: prot_prefs,
+            output_dir: lod_dir,
+            jobs: options.jobs
+          )
+          lod_rep = Lod.generate(lod_doc, stem, ext, lod_opts, input_label: output_path, input_bytes: output_bytes)
+        end
 
         rep = OptimizeReport.new(
           input: input_path,
@@ -233,20 +345,21 @@ module Facet
           output_bytes: output_bytes,
           saved_bytes: saved_bytes,
           saved_percent: saved_percent,
-          dedup: in_memory_rep.dedup,
-          join: in_memory_rep.join,
-          weld: in_memory_rep.weld,
-          simplify: in_memory_rep.simplify,
-          tangents: in_memory_rep.tangents,
-          reorder: in_memory_rep.reorder,
-          anim: in_memory_rep.anim,
-          resize: in_memory_rep.resize,
-          normalize: in_memory_rep.normalize,
-          quantize: in_memory_rep.quantize,
-          compress: in_memory_rep.compress,
-          prune: in_memory_rep.prune
+          dedup: geom_reps.dedup,
+          join: geom_reps.join,
+          weld: geom_reps.weld,
+          simplify: geom_reps.simplify,
+          tangents: geom_reps.tangents,
+          reorder: geom_reps.reorder,
+          anim: geom_reps.anim,
+          resize: resize_rep,
+          normalize: geom_reps.normalize,
+          quantize: quant_rep,
+          compress: comp_rep,
+          prune: prune_rep,
+          lod: lod_rep
         )
-        if (cdir = cache_dir) && (ck = cache_key)
+        if !will_emit_lods && (cdir = cache_dir) && (ck = cache_key)
           Cache.store_artifact(cdir, ck, output_path, rep.to_json)
         end
         rep
@@ -260,19 +373,44 @@ module Facet
         input_bytes : Int64? = nil,
       ) : OptimizeReport
         bytes_before = input_bytes || GraphRefs.document_payload_bytes(doc)
+        geom_reps = apply_geometry_and_scene(doc, options)
+        resize_rep, prune_rep, quant_rep, comp_rep = apply_textures_and_finalize(doc, options, bytes_before)
 
+        after_bytes = GraphRefs.document_payload_bytes(doc)
+        saved_bytes = bytes_before - after_bytes
+        saved_percent = bytes_before > 0 ? ((saved_bytes.to_f64 / bytes_before.to_f64) * 100.0).round(2) : 0.0
+
+        OptimizeReport.new(
+          input: input_label,
+          output: output_label,
+          input_bytes: bytes_before,
+          output_bytes: after_bytes,
+          saved_bytes: saved_bytes,
+          saved_percent: saved_percent,
+          dedup: geom_reps.dedup,
+          join: geom_reps.join,
+          weld: geom_reps.weld,
+          simplify: geom_reps.simplify,
+          tangents: geom_reps.tangents,
+          reorder: geom_reps.reorder,
+          anim: geom_reps.anim,
+          resize: resize_rep,
+          normalize: geom_reps.normalize,
+          quantize: quant_rep,
+          compress: comp_rep,
+          prune: prune_rep
+        )
+      end
+
+      private def self.apply_geometry_and_scene(doc : Document, options : OptimizeOptions) : GeometryReports
         dedup_rep : DedupReport? = nil
         join_rep : JoinReport? = nil
         weld_rep : WeldReport? = nil
         simp_rep : SimplifyReport? = nil
         tan_rep : TangentsReport? = nil
         reorder_rep : ReorderReport? = nil
-        anim_rep : AnimReport? = nil
-        resize_rep : ResizeReport? = nil
         norm_rep : NormalizeReport? = nil
-        quant_rep : QuantizeReport? = nil
-        comp_rep : CompressReport? = nil
-        prune_rep : PruneReport? = nil
+        anim_rep : AnimReport? = nil
 
         if options.dedup?
           dedup_rep = Dedup.apply(doc)
@@ -305,7 +443,9 @@ module Facet
               ratio: ratio,
               error: options.simplify_error,
               lock_border: options.simplify_lock_border?,
-              weld: !options.weld?
+              weld: !options.weld?,
+              skip_materials: options.simplify_skip_materials,
+              protect_prefixes: options.simplify_protect_prefixes
             )
           )
         end
@@ -317,6 +457,46 @@ module Facet
         if options.reorder? && options.simplify_ratio.nil?
           reorder_rep = Reorder.apply(doc)
         end
+
+        if options.normalize? || options.normalize_ground? || !options.normalize_scale_to.nil?
+          norm_rep = Normalize.apply(
+            doc,
+            NormalizeOptions.new(
+              center: options.normalize_center?,
+              ground: options.normalize_ground?,
+              scale_to: options.normalize_scale_to
+            )
+          )
+        end
+
+        if options.anim_resample?
+          anim_rep = Anim.apply(
+            doc,
+            AnimOptions.new(resample: true, tolerance: options.anim_tolerance)
+          )
+        end
+
+        GeometryReports.new(
+          dedup: dedup_rep,
+          join: join_rep,
+          weld: weld_rep,
+          simplify: simp_rep,
+          tangents: tan_rep,
+          reorder: reorder_rep,
+          normalize: norm_rep,
+          anim: anim_rep
+        )
+      end
+
+      private def self.apply_textures_and_finalize(
+        doc : Document,
+        options : OptimizeOptions,
+        bytes_before : Int64,
+      ) : {ResizeReport?, PruneReport?, QuantizeReport?, CompressReport?}
+        resize_rep : ResizeReport? = nil
+        prune_rep : PruneReport? = nil
+        quant_rep : QuantizeReport? = nil
+        comp_rep : CompressReport? = nil
 
         need_resize = !options.resize_max_size.nil? ||
                       !options.resize_format.nil? ||
@@ -344,24 +524,6 @@ module Facet
               emissive_max_size: options.resize_emissive_max_size,
               jobs: options.jobs
             )
-          )
-        end
-
-        if options.normalize? || options.normalize_ground? || !options.normalize_scale_to.nil?
-          norm_rep = Normalize.apply(
-            doc,
-            NormalizeOptions.new(
-              center: options.normalize_center?,
-              ground: options.normalize_ground?,
-              scale_to: options.normalize_scale_to
-            )
-          )
-        end
-
-        if options.anim_resample?
-          anim_rep = Anim.apply(
-            doc,
-            AnimOptions.new(resample: true, tolerance: options.anim_tolerance)
           )
         end
 
@@ -394,30 +556,7 @@ module Facet
           quant_rep = Quantize.apply(doc)
         end
 
-        after_bytes = GraphRefs.document_payload_bytes(doc)
-        saved_bytes = bytes_before - after_bytes
-        saved_percent = bytes_before > 0 ? ((saved_bytes.to_f64 / bytes_before.to_f64) * 100.0).round(2) : 0.0
-
-        OptimizeReport.new(
-          input: input_label,
-          output: output_label,
-          input_bytes: bytes_before,
-          output_bytes: after_bytes,
-          saved_bytes: saved_bytes,
-          saved_percent: saved_percent,
-          dedup: dedup_rep,
-          join: join_rep,
-          weld: weld_rep,
-          simplify: simp_rep,
-          tangents: tan_rep,
-          reorder: reorder_rep,
-          anim: anim_rep,
-          resize: resize_rep,
-          normalize: norm_rep,
-          quantize: quant_rep,
-          compress: comp_rep,
-          prune: prune_rep
-        )
+        {resize_rep, prune_rep, quant_rep, comp_rep}
       end
 
       def self.run_batch(
@@ -488,6 +627,8 @@ module Facet
         pct = in_total > 0 ? ((saved.to_f64 / in_total.to_f64) * 100.0).round(2) : 0.0
         duration_ms = (Time.instant - t0).total_milliseconds.round(2)
 
+        lod_outputs_generated = reports.sum { |r| r.lod.try(&.tiers.size) || 0 }
+
         BatchOptimizeReport.new(
           total_files: files.size,
           input_bytes: in_total,
@@ -495,7 +636,8 @@ module Facet
           saved_bytes: saved,
           saved_percent: pct,
           duration_ms: duration_ms,
-          reports: reports
+          reports: reports,
+          lod_outputs_generated: lod_outputs_generated
         )
       end
     end

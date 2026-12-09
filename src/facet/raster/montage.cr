@@ -15,6 +15,8 @@ module Facet
       getter filter : String
       getter? diff_mode : Bool
       getter diff_options : ImgDiff::Options
+      getter label_from_glbs : Array(String)
+      getter label_template : String?
 
       def initialize(
         @cols : Int32 = 2,
@@ -28,6 +30,8 @@ module Facet
         @filter : String = "lanczos",
         @diff_mode : Bool = false,
         @diff_options : ImgDiff::Options = ImgDiff::Options.new,
+        @label_from_glbs : Array(String) = [] of String,
+        @label_template : String? = nil,
       )
       end
     end
@@ -45,6 +49,10 @@ module Facet
       getter? passed : Bool
       getter diffs : Array(ImgDiff::Report)?
       getter failures : Array(String)
+      @[JSON::Field(emit_null: false)]
+      getter resolved_labels : Array(String)? = nil
+      @[JSON::Field(emit_null: false)]
+      getter resolved_title : String? = nil
 
       def initialize(
         @output : String,
@@ -57,6 +65,8 @@ module Facet
         @passed : Bool = true,
         @diffs : Array(ImgDiff::Report)? = nil,
         @failures : Array(String) = [] of String,
+        @resolved_labels : Array(String)? = nil,
+        @resolved_title : String? = nil,
       )
       end
     end
@@ -149,11 +159,15 @@ module Facet
 
         render_tiles = tiles
         effective_cols = options.cols
-        render_labels = options.labels
+        glb_reports_cache = Hash(String, Inspector::Report).new
+        resolved_title, render_labels, has_labels = resolve_glb_headers(
+          tiles.size,
+          options,
+          glb_reports_cache
+        )
         diff_reports : Array(ImgDiff::Report)? = nil
         all_failures = [] of String
         label_failed = Array(Bool).new(tiles.size, false)
-        has_labels = !options.labels.empty?
 
         if options.diff_mode?
           raise ValidationError.new("facet montage --diff requires paired before/after inputs (even count >= 2)") unless tiles.size >= 2 && tiles.size.even?
@@ -167,8 +181,8 @@ module Facet
           while i < tiles.size
             b_img = tiles[i]
             a_img = tiles[i + 1]
-            b_lbl = options.labels[i]? || "BEFORE"
-            a_lbl = options.labels[i + 1]? || "AFTER"
+            b_lbl = render_labels[i]? || "BEFORE"
+            a_lbl = render_labels[i + 1]? || "AFTER"
 
             rep, heat_img = ImgDiff.compare_rgba(
               b_img,
@@ -214,7 +228,7 @@ module Facet
         rows = (render_tiles.size + cols - 1) // cols
         pad = options.padding
 
-        title_h = ((t = options.title) && !t.empty?) ? 42 : 0
+        title_h = ((t = resolved_title) && !t.empty?) ? 42 : 0
         label_h = has_labels ? 26 : 0
 
         canvas_w = pad + cols * (cell_w + pad)
@@ -223,7 +237,7 @@ module Facet
 
         fill_rect(buf, canvas_w, 0, 0, canvas_w, canvas_h, options.bg_rgb[0], options.bg_rgb[1], options.bg_rgb[2], 255_u8)
 
-        if title_h > 0 && (t_str = options.title)
+        if title_h > 0 && (t_str = resolved_title)
           title_bar_col = all_failures.empty? ? {60_u8, 90_u8, 120_u8} : {180_u8, 52_u8, 56_u8}
           fill_rect(buf, canvas_w, 0, 0, canvas_w, title_h, 16_u8, 20_u8, 26_u8, 255_u8)
           fill_rect(buf, canvas_w, 0, title_h - 2, canvas_w, 2, title_bar_col[0], title_bar_col[1], title_bar_col[2], 255_u8)
@@ -275,8 +289,128 @@ module Facet
           bytes: encoded.size.to_i64,
           passed: all_failures.empty?,
           diffs: diff_reports,
-          failures: all_failures
+          failures: all_failures,
+          resolved_labels: has_labels ? render_labels : nil,
+          resolved_title: resolved_title
         )
+      end
+
+      private def self.resolve_glb_headers(
+        tile_count : Int32,
+        options : MontageOptions,
+        cache : Hash(String, Inspector::Report),
+      ) : {String?, Array(String), Bool}
+        glbs = options.label_from_glbs
+        if glbs.empty?
+          return {options.title, options.labels, !options.labels.empty?}
+        end
+
+        inspect_glb = ->(path : String) do
+          abs = File.expand_path(path)
+          cache[abs]? || begin
+            rep = Facet.inspect(path)
+            cache[abs] = rep
+            rep
+          end
+        end
+
+        resolved_title = options.title
+        if t = resolved_title
+          if t.includes?('{')
+            resolved_title = expand_glb_template(t, glbs[0], inspect_glb.call(glbs[0]), nil)
+          end
+        end
+
+        resolved_labels = Array(String).new(tile_count) do |idx|
+          glb_path = assign_glb_for_tile(idx, tile_count, glbs, options.diff_mode?)
+          base_lbl = options.labels[idx]?
+          if gp = glb_path
+            rep = inspect_glb.call(gp)
+            if tmpl = options.label_template
+              expand_glb_template(tmpl, gp, rep, base_lbl)
+            elsif (bl = base_lbl) && bl.includes?('{')
+              expand_glb_template(bl, gp, rep, nil)
+            elsif bl = base_lbl
+              "#{bl} | #{format_compact_count(rep.triangles)} TRIS | #{rep.draw_calls} DC | #{Format.bytes(rep.file_size)}"
+            else
+              stem = File.basename(gp, File.extname(gp))
+              "#{stem} | #{format_compact_count(rep.triangles)} TRIS | #{rep.draw_calls} DC | #{Format.bytes(rep.file_size)}"
+            end
+          else
+            base_lbl || ""
+          end
+        end
+
+        has_labels = !options.labels.empty? || !glbs.empty?
+        {resolved_title, resolved_labels, has_labels}
+      end
+
+      private def self.assign_glb_for_tile(
+        tile_idx : Int32,
+        tile_count : Int32,
+        glbs : Array(String),
+        diff_mode : Bool,
+      ) : String?
+        return glbs[tile_idx] if glbs.size == tile_count
+        return glbs[0] if glbs.size == 1
+        if glbs.size == 2 && (diff_mode || tile_count.even?)
+          return glbs[tile_idx % 2]
+        end
+        glbs[tile_idx]?
+      end
+
+      private def self.expand_glb_template(
+        template : String,
+        glb_path : String,
+        r : Inspector::Report,
+        base_label : String?,
+      ) : String
+        file_name = File.basename(glb_path)
+        stem = File.basename(glb_path, File.extname(glb_path))
+        extents = if dims = r.dimensions
+                    dims.map(&.round(2).to_s).join("x")
+                  else
+                    "0x0x0"
+                  end
+
+        replacements = {
+          "{label}"      => base_label || stem,
+          "{name}"       => stem,
+          "{file}"       => file_name,
+          "{tris}"       => format_compact_count(r.triangles),
+          "{triangles}"  => r.triangles.to_s,
+          "{verts}"      => format_compact_count(r.vertices),
+          "{vertices}"   => r.vertices.to_s,
+          "{dc}"         => r.draw_calls.to_s,
+          "{draw_calls}" => r.draw_calls.to_s,
+          "{size}"       => Format.bytes(r.file_size),
+          "{bytes}"      => r.file_size.to_s,
+          "{vram}"       => Format.bytes(r.byte_breakdown.total_estimated_vram_bytes),
+          "{mats}"       => r.materials.to_s,
+          "{materials}"  => r.materials.to_s,
+          "{imgs}"       => r.images.to_s,
+          "{images}"     => r.images.to_s,
+          "{anims}"      => r.animations.to_s,
+          "{animations}" => r.animations.to_s,
+          "{extents}"    => extents,
+          "{dims}"       => extents,
+        }
+
+        out = template
+        replacements.each do |tok, val|
+          out = out.gsub(tok, val)
+        end
+        out
+      end
+
+      private def self.format_compact_count(n : Int64) : String
+        if n >= 1_000_000_i64
+          "#{(n.to_f64 / 1_000_000.0).round(2)}M"
+        elsif n >= 10_000_i64
+          "#{(n.to_f64 / 1_000.0).round(1)}K"
+        else
+          n.to_s
+        end
       end
 
       private def self.fill_rect(

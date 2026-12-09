@@ -33,6 +33,7 @@ module Facet
       getter min_texel_density : Float64?
       getter max_texel_density : Float64?
       getter? check_non_manifold : Bool
+      getter? include_metrics : Bool
 
       def initialize(
         @max_triangles : Int64? = nil,
@@ -63,6 +64,7 @@ module Facet
         @min_texel_density : Float64? = nil,
         @max_texel_density : Float64? = nil,
         @check_non_manifold : Bool = false,
+        @include_metrics : Bool = false,
       )
       end
 
@@ -75,7 +77,96 @@ module Facet
           @check_uv_bounds, @min_uv_utilization, @check_degenerate_tris,
           @check_textures, @check_normal_maps, @min_texture_std,
           @max_uv_overlap, @min_texel_density, @max_texel_density, @check_non_manifold,
+          @include_metrics,
         }.to_s
+      end
+    end
+
+    struct CheckMetrics
+      include JSON::Serializable
+
+      getter format : String
+      getter file_size : Int64
+      getter triangles : Int64
+      getter vertices : Int64
+      getter draw_calls : Int32
+      getter meshes : Int32
+      getter primitives : Int32
+      getter materials : Int32
+      getter textures : Int32
+      getter images : Int32
+      getter animations : Int32
+      getter bounds_min : Array(Float64)?
+      getter bounds_max : Array(Float64)?
+      getter dimensions : Array(Float64)?
+      getter extents : Array(Float64)?
+      getter node_names : Array(String)
+      getter material_names : Array(String)
+      getter animation_names : Array(String)
+      getter estimated_vram_bytes : Int64
+      getter max_texture_width : Int32?
+      getter max_texture_height : Int32?
+
+      def initialize(
+        @format : String,
+        @file_size : Int64,
+        @triangles : Int64,
+        @vertices : Int64,
+        @draw_calls : Int32,
+        @meshes : Int32,
+        @primitives : Int32,
+        @materials : Int32,
+        @textures : Int32,
+        @images : Int32,
+        @animations : Int32,
+        @bounds_min : Array(Float64)?,
+        @bounds_max : Array(Float64)?,
+        @dimensions : Array(Float64)?,
+        @extents : Array(Float64)?,
+        @node_names : Array(String),
+        @material_names : Array(String),
+        @animation_names : Array(String),
+        @estimated_vram_bytes : Int64,
+        @max_texture_width : Int32?,
+        @max_texture_height : Int32?,
+      )
+      end
+
+      def self.from_report(r : Inspector::Report) : self
+        max_w : Int32? = nil
+        max_h : Int32? = nil
+        r.image_summaries.each do |img|
+          if w = img.width
+            max_w = max_w ? {max_w, w}.max : w
+          end
+          if h = img.height
+            max_h = max_h ? {max_h, h}.max : h
+          end
+        end
+
+        new(
+          format: r.format,
+          file_size: r.file_size,
+          triangles: r.triangles,
+          vertices: r.vertices,
+          draw_calls: r.draw_calls,
+          meshes: r.meshes,
+          primitives: r.primitives,
+          materials: r.materials,
+          textures: r.textures,
+          images: r.images,
+          animations: r.animations,
+          bounds_min: r.bounds_min,
+          bounds_max: r.bounds_max,
+          dimensions: r.dimensions,
+          extents: r.dimensions,
+          node_names: r.node_names,
+          material_names: r.material_names,
+          animation_names: r.animation_summaries.compact_map(&.name),
+          estimated_vram_bytes: r.byte_breakdown.total_estimated_vram_bytes,
+          max_texture_width: max_w,
+          max_texture_height: max_h
+        )
       end
     end
 
@@ -104,6 +195,8 @@ module Facet
       getter error_count : Int32
       getter warning_count : Int32
       getter issues : Array(Issue)
+      @[JSON::Field(emit_null: false)]
+      getter metrics : CheckMetrics? = nil
 
       def initialize(
         @file : String,
@@ -111,6 +204,7 @@ module Facet
         @error_count : Int32,
         @warning_count : Int32,
         @issues : Array(Issue),
+        @metrics : CheckMetrics? = nil,
       )
       end
     end
@@ -144,12 +238,15 @@ module Facet
       warning_count = issues.count { |i| i.severity == "warning" }
       passed = error_count == 0 && (!config.strict? || warning_count == 0)
 
+      metrics = (config.include_metrics? && report) ? CheckMetrics.from_report(report) : nil
+
       CheckResult.new(
         file: file_label || doc.source_path || "<memory>",
         passed: passed,
         error_count: error_count,
         warning_count: warning_count,
-        issues: issues
+        issues: issues,
+        metrics: metrics
       )
     end
 
@@ -207,7 +304,8 @@ module Facet
       need_report = !config.max_triangles.nil? || !config.min_triangles.nil? ||
                     !config.max_draw_calls.nil? || !config.max_texture_size.nil? ||
                     !config.max_file_size.nil? || config.require_pow2? ||
-                    !config.target_length.nil? || config.check_animation_overlaps?
+                    !config.target_length.nil? || config.check_animation_overlaps? ||
+                    config.include_metrics?
       return unless need_report
       Inspector.inspect(doc)
     end

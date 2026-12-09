@@ -12,6 +12,7 @@ require "./facet/document"
 require "./facet/accessor_view"
 require "./facet/document_metrics"
 require "./facet/graph_refs"
+require "./facet/material_slots"
 require "./facet/mesh_analyzer"
 require "./facet/inspector"
 require "./facet/packer"
@@ -33,6 +34,7 @@ require "./facet/transforms/reorder"
 require "./facet/transforms/quantize"
 require "./facet/transforms/meshopt_compress"
 require "./facet/transforms/replace_image"
+require "./facet/transforms/externalize_images"
 require "./facet/transforms/collider"
 require "./facet/transforms/instance"
 require "./facet/transforms/scene"
@@ -66,7 +68,7 @@ require "./facet/watch"
 # puts "Triangles: #{report.triangles}, Draw calls: #{report.draw_calls}"
 # ```
 module Facet
-  VERSION = "0.4.0"
+  VERSION = "0.5.0"
 
   # Loads a `.gltf` or `.glb` asset from *path* into a `Document`.
   def self.load(path : String, strict : Bool = true) : Document
@@ -99,9 +101,15 @@ module Facet
     Checker.check(path, config)
   end
 
-  # Packs a `.gltf` file and its external resources into a self-contained `.glb`.
-  def self.pack(input_path : String, output_path : String) : Packer::PackResult
-    Packer.pack(input_path, output_path)
+  # Packs a `.gltf` file and its external resources into a self-contained `.glb` (or keeps matching external textures unembedded).
+  def self.pack(
+    input_path : String,
+    output_path : String,
+    external_dir : String? = nil,
+    pixel_hash : Bool = false,
+    link_only : Bool = false,
+  ) : Packer::PackResult
+    Packer.pack(input_path, output_path, external_dir: external_dir, pixel_hash: pixel_hash, link_only: link_only)
   end
 
   # Unpacks a `.glb` file into `.gltf`, external `.bin`, and extracted image files.
@@ -110,8 +118,12 @@ module Facet
   end
 
   # Extracts embedded or data-URI images from an asset into *output_dir*.
-  def self.extract(input_path : String, output_dir : String) : Packer::ExtractResult
-    Packer.extract(input_path, output_dir)
+  def self.extract(
+    input_path : String,
+    output_dir : String,
+    options : Packer::ExtractOptions = Packer::ExtractOptions.new,
+  ) : Packer::ExtractResult
+    Packer.extract(input_path, output_dir, options)
   end
 
   # Removes unreferenced resources and compacts buffer gaps, saving the result to *output_path*.
@@ -213,6 +225,16 @@ module Facet
     options : ImgDiff::Options = ImgDiff::Options.new,
   ) : ImgDiff::Report
     ImgDiff.compare(before_path, after_path, options)
+  end
+
+  # Compares multiple named before/after image pairs and returns an aggregated report.
+  def self.img_diff_pairs(
+    pairs : Array(ImgDiff::PairInput),
+    options : ImgDiff::Options = ImgDiff::Options.new,
+    heatmap_dir : String? = nil,
+    jobs : Int32 = Parallel.default_jobs,
+  ) : ImgDiff::MultiReport
+    ImgDiff.compare_pairs(pairs, options, heatmap_dir: heatmap_dir, jobs: jobs)
   end
 
   # Normalizes Godot `.import` texture configurations and prunes orphaned `.godot/imported` artifacts.
@@ -334,6 +356,15 @@ module Facet
     report
   end
 
+  # Externalizes embedded images to disk or links them to existing files in `--external-dir`.
+  def self.externalize_images(
+    input_path : String,
+    output_path : String,
+    options : Transforms::ExternalizeImagesOptions = Transforms::ExternalizeImagesOptions.new,
+  ) : Transforms::ExternalizeImagesReport
+    Transforms::ExternalizeImages.run(input_path, output_path, options)
+  end
+
   # Generates LOD tier files (`_lod1`, `_lod2`, ...) with optional texture caps and compression.
   def self.lod(
     input_path : String,
@@ -421,8 +452,9 @@ module Facet
     images_only : Bool = false,
     external_dirs : Array(String) = [] of String,
     jobs : Int32 = Parallel.default_jobs,
+    pixel_hash : Bool = false,
   ) : AuditDups::AuditDupsReport
-    AuditDups.run(paths, min_bytes: min_bytes, images_only: images_only, external_dirs: external_dirs, jobs: jobs)
+    AuditDups.run(paths, min_bytes: min_bytes, images_only: images_only, external_dirs: external_dirs, jobs: jobs, pixel_hash: pixel_hash)
   end
 
   # Generates a structured CI/CD report across assets (`md`, `html`, `sarif`, or `json`).

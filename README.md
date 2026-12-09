@@ -31,7 +31,7 @@ dependencies:
 
 ## CLI Usage
 
-Run `facet help <command>` or `facet <command> --help` for full flags on any of the 37 subcommands (`-v`/`--version`, `-h`/`--help`).
+Run `facet help <command>` or `facet <command> --help` for full flags on any of the 38 subcommands (`-v`/`--version`, `-h`/`--help`).
 
 ```sh
 # Generate shell completions
@@ -49,13 +49,13 @@ facet inspect assets/ --animations-only --json
 # Validate glTF 2.0 structure, binary data (--deep), CI budgets, per-category manifest (--config), and pipeline assertions
 facet check model.glb --deep --max-triangles 50k --max-draw-calls 20 --max-texture-size 2048 --max-file-size 5MB --require-pow2
 facet check ship.glb --require-node CockpitPivot --require-normals --require-uvs textured --target-length 12.0 --length-axis z
-facet check assets/ --deep --no-anim-overlaps --config budgets.json --jobs 8 --quiet
+facet check assets/ --deep --no-anim-overlaps --config budgets.json --include-metrics --jobs 8 --quiet --json
 
 # Compare two exports (triangles, draw calls, VRAM, bounds, added/removed nodes)
 facet diff ship_v1.glb ship_v2.glb
 
-# Find duplicate embedded images & identical meshes across your asset library
-facet audit-dups assets/ --top 15
+# Find duplicate embedded images & identical meshes across your asset library (including decoded pixel hashing)
+facet audit-dups assets/ --external-dir textures/ --pixel-hash --top 15
 
 # Generate Markdown, HTML, SARIF, or JSON CI/CD asset reports
 facet report assets/ --format sarif -o report.sarif --config budgets.json --deep --fail-on-error
@@ -67,17 +67,23 @@ facet watch assets/ --action check --config budgets.json --interval 500
 ### Container I/O & Embedded Resource Editing
 
 ```sh
-# Pack .gltf (+ external .bin / textures) into a self-contained .glb
+# Pack .gltf (+ external .bin / textures) into a self-contained .glb (or keep shared external textures unembedded)
 facet pack scene.gltf -o scene.glb
+facet pack scene.gltf -o scene_shared.glb --external-dir textures/ --pixel-hash
 
 # Unpack .glb into .gltf + external .bin and extracted image files
 facet unpack scene.glb -o unpacked/scene.gltf
 
-# Extract all embedded or data-URI textures to a directory
+# Extract all or material/slot-filtered textures (optionally transcoding WebP <-> PNG)
 facet extract scene.glb -o textures/
+facet extract ship.glb -o paint_maps/ --material "*Hull*" --slot basecolor --slot normal --format png
 
-# Swap embedded image(s) in place without unpacking or re-baking
+# Swap embedded image(s) in place without unpacking or re-baking (by name/index or material:slot)
 facet replace-image ship.glb -o ship_livery.glb --target albedo --with new_livery.png
+facet replace-image ship.glb --in-place --material-slot "*Hull_PBR:basecolor=albedo.png" --preserve-format --lossless
+
+# Link embedded images to matching files in --external-dir (or extract unmatched ones)
+facet externalize-images ship.glb -o ship_shared.glb --external-dir textures/ --pixel-hash --link-only
 ```
 
 ### Geometry, Scene, Skinning & Material Transforms
@@ -89,8 +95,8 @@ facet join ship.glb -o ship_joined.glb --preserve-prefix Variant_
 # Collapse identical static meshes into EXT_mesh_gpu_instancing
 facet instance forest.glb -o forest_instanced.glb --min-instances 3
 
-# Simplify mesh triangles and optimize vertex cache (meshoptimizer)
-facet simplify fighter.glb -o fighter_lod1.glb --ratio 0.5 --error 0.01
+# Simplify mesh triangles and optimize vertex cache (protecting beacons/canopies/glass)
+facet simplify fighter.glb -o fighter_lod1.glb --ratio 0.5 --error 0.01 --skip-materials "*Glass*,*Beacon*" --protect-prefixes "Beacon_"
 
 # Optimize vertex cache, overdraw, and vertex fetch locality without decimating
 facet reorder fighter.glb -o fighter_reordered.glb --overdraw-threshold 1.05
@@ -98,8 +104,8 @@ facet reorder fighter.glb -o fighter_reordered.glb --overdraw-threshold 1.05
 # Generate convex hull, simplified trimesh, or AABB colliders
 facet collider prop.glb -o prop_col.glb --mode convex --max-verts 64
 
-# One-command LOD generation (_lod1, _lod2, ...) with optional texture caps & compression
-facet lod fighter.glb -o dist_lods/ --tiers 0.5@1024,0.2@512 --join --preserve-prefix Variant_ --format webp --lossless-data
+# One-command LOD generation (_lod1, _lod2, ...) with optional texture caps, protection & compression
+facet lod fighter.glb -o dist_lods/ --tiers 0.5@1024,0.2@512 --join --preserve-prefix Variant_ --skip-materials "*Glass*" --format webp --lossless-data
 
 # Quantize geometry attributes (KHR_mesh_quantization)
 facet quantize ship.glb -o ship_quant.glb
@@ -135,8 +141,9 @@ facet prune model.glb -o pruned.glb
 # Deduplicate identical images, textures, materials, and accessors
 facet dedup model.glb -o deduped.glb
 
-# One-command optimize preset (single file or parallel directory batch)
+# One-command optimize preset (single file, parallel batch, or single-pass optimize + LOD emission)
 facet optimize model.glb -o optimized.glb --max-size 1024 --format webp --lossless-data --compress
+facet optimize model.glb -o dist/model.glb --max-size 1024 --format webp --compress --emit-lods --lod-tiers 0.5@512,0.25@256
 facet optimize raw_assets/ -o dist_assets/ --max-size 1024 --jobs 8
 ```
 
@@ -159,11 +166,13 @@ facet orm-pack --ao ao.png --roughness rough.png --metallic metal.png -o orm.png
 # Render TEXCOORD_0 wireframe/overlap PNG and UV/texel-density metrics
 facet uv-plot model.glb -o model_uv.png --size 1024 --all
 
-# Compare two renders (SSIM, FG-SSIM, PSNR, changed %, thermal heatmap)
+# Compare renders (single pair or multi-view --pair NAME=BEFORE:AFTER with combined JSON + heatmaps)
 facet img-diff before.png after.png --heatmap diff.png --min-fg-ssim 0.98
+facet img-diff --pair front=f0.png:f1.png --pair rear=r0.png:r1.png --heatmap-dir diffs/ --min-fg-ssim 0.98 --json
 
-# Stitch raster images into a labeled grid montage (with optional paired --diff heatmap column)
+# Stitch raster images into a labeled grid montage (with paired --diff heatmap & --label-from-glb stats)
 facet montage before.png after.png -o sheet.png --cols 2 --diff --min-ssim 0.95
+facet montage before.png after.png -o sheet_qa.png --diff --label-from-glb before.glb --label-from-glb after.glb --title "QA {name} ({tris} tris)"
 
 # Normalize Godot .import texture params against rules and prune orphaned .ctex/.md5 artifacts
 facet godot-imports project/assets --config godot_rules.json --prune-orphans --jobs 8

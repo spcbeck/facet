@@ -446,11 +446,8 @@ module Facet
     end
 
     def write_glb(path : String) : Int64
-      dir = File.dirname(path)
-      Dir.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
       bytes = to_glb_bytes
-      File.write(path, bytes)
-      bytes.size.to_i64
+      FS.atomic_write(path, bytes)
     end
 
     def to_gltf_json(pretty : Bool = true) : String

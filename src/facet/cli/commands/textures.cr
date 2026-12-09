@@ -92,13 +92,19 @@ module Facet
 
     private def self.run_replace_image(args : Array(String), stdout : IO, stderr : IO) : Int32
       image_pairs = [] of {String, String}
+      material_slots = [] of Transforms::MaterialSlotReplacement
       renames = Hash(String, String).new
       single_target : String? = nil
       single_with : String? = nil
       single_name : String? = nil
+      in_place = false
+      preserve_format = false
+      lossless = false
+      quality = 90
 
-      cmd = CommandParser.new("replace-image", "Usage: facet replace-image <input> -o <output> [options]")
+      cmd = CommandParser.new("replace-image", "Usage: facet replace-image <input> (-o <output> | --in-place) [options]")
       cmd.add_output
+      cmd.parser.on("--in-place", "Atomically overwrite the input file in place") { in_place = true }
       cmd.parser.on("--image SPEC", "Replace image by TARGET=FILE (repeatable)") do |v|
         idx = v.index('=')
         if idx && idx > 0 && idx < v.size - 1
@@ -106,6 +112,12 @@ module Facet
         else
           cmd.fail("Invalid --image specification '#{v}' (expected TARGET=FILE)")
         end
+      end
+      cmd.parser.on("--material-slot SPEC", "Replace image by MAT_GLOB:SLOT=FILE (repeatable, e.g. '*Hull*:basecolor=albedo.png')") do |v|
+        mat_glob, slot, file_path = MaterialSlots.parse_material_slot_spec(v)
+        material_slots << Transforms::MaterialSlotReplacement.new(mat_glob, slot, file_path)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --material-slot specification '#{v}'")
       end
       cmd.parser.on("--target TARGET", "Single image name or index to replace") { |v| single_target = v }
       cmd.parser.on("--with FILE", "Replacement image file path (used with --target)") { |v| single_with = v }
@@ -117,6 +129,12 @@ module Facet
         else
           cmd.fail("Invalid --rename specification '#{v}' (expected TARGET=NEW_NAME)")
         end
+      end
+      cmd.parser.on("--preserve-format", "Re-encode replacement image to match the existing slot's MIME format (e.g. PNG -> WebP)") { preserve_format = true }
+      cmd.parser.on("--lossless", "Encode WebP replacements losslessly when --preserve-format transcodes to WebP") { lossless = true }
+      cmd.parser.on("--quality Q", "JPEG/WebP quality 1..100 when --preserve-format transcodes (default: 90)") do |v|
+        val = v.to_i32?
+        (val && val >= 1 && val <= 100) ? (quality = val) : cmd.fail("Invalid --quality value: #{v}")
       end
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
@@ -148,21 +166,35 @@ module Facet
 
       dest = cmd.output_path
       positional = cmd.positional
-      if positional.size != 1 || dest.nil? || dest.empty? || replacements.empty?
-        stderr.puts "Usage: facet replace-image <input> -o <output> (--image TARGET=FILE | --target NAME_OR_INDEX --with FILE)"
+      if positional.size != 1 || (!in_place && (dest.nil? || dest.empty?)) || (in_place && !dest.nil?) || (replacements.empty? && material_slots.empty?)
+        stderr.puts "Usage: facet replace-image <input> (-o <output> | --in-place) (--image TARGET=FILE | --material-slot MAT_GLOB:SLOT=FILE | --target NAME_OR_INDEX --with FILE)"
         return 2
       end
 
-      report = Facet.replace_image(positional[0], dest, Transforms::ReplaceImageOptions.new(replacements))
+      out_file = in_place ? positional[0] : dest
+      unless out_file
+        stderr.puts "Usage: facet replace-image <input> (-o <output> | --in-place) [options]"
+        return 2
+      end
+
+      opts = Transforms::ReplaceImageOptions.new(
+        replacements: replacements,
+        material_slots: material_slots,
+        preserve_format: preserve_format,
+        lossless: lossless,
+        quality: quality
+      )
+      report = Facet.replace_image(positional[0], out_file, opts)
       if cmd.json_mode?
         stdout.puts report.to_json
       else
-        stdout.puts "Replaced #{report.images_replaced} image(s) in #{positional[0]} -> #{dest}"
+        stdout.puts "Replaced #{report.images_replaced} image(s) in #{positional[0]} -> #{out_file}"
         report.replacements.each do |rep|
           old_dims = (rep.old_width && rep.old_height) ? "#{rep.old_width}x#{rep.old_height}" : "?x?"
           new_dims = (rep.new_width && rep.new_height) ? "#{rep.new_width}x#{rep.new_height}" : "?x?"
           label = rep.old_name || "image_#{rep.index}"
-          stdout.puts "  [#{rep.index}] #{label}: #{old_dims} #{rep.old_mime} (#{format_bytes(rep.old_bytes)}) -> #{new_dims} #{rep.new_mime} (#{format_bytes(rep.new_bytes)})"
+          slots_str = rep.material_slots.empty? ? "" : " [#{rep.material_slots.join(", ")}]"
+          stdout.puts "  [#{rep.index}] #{label}#{slots_str}: #{old_dims} #{rep.old_mime} (#{format_bytes(rep.old_bytes)}) -> #{new_dims} #{rep.new_mime} (#{format_bytes(rep.new_bytes)})"
         end
         stdout.puts "  Payload: #{format_bytes(report.bytes_before)} -> #{format_bytes(report.bytes_after)}"
       end

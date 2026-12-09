@@ -11,10 +11,35 @@ module Facet
       end
     end
 
+    struct MaterialSlotReplacement
+      getter material_glob : String
+      getter slot : String
+      getter file_path : String
+      getter new_name : String?
+
+      def initialize(
+        @material_glob : String,
+        @slot : String,
+        @file_path : String,
+        @new_name : String? = nil,
+      )
+      end
+    end
+
     struct ReplaceImageOptions
       getter replacements : Array(ImageReplacement)
+      getter material_slots : Array(MaterialSlotReplacement)
+      getter? preserve_format : Bool
+      getter? lossless : Bool
+      getter quality : Int32
 
-      def initialize(@replacements : Array(ImageReplacement) = [] of ImageReplacement)
+      def initialize(
+        @replacements : Array(ImageReplacement) = [] of ImageReplacement,
+        @material_slots : Array(MaterialSlotReplacement) = [] of MaterialSlotReplacement,
+        @preserve_format : Bool = false,
+        @lossless : Bool = false,
+        @quality : Int32 = 90,
+      )
       end
     end
 
@@ -33,6 +58,7 @@ module Facet
       getter old_bytes : Int64
       getter new_bytes : Int64
       getter source_file : String
+      getter material_slots : Array(String) = [] of String
 
       def initialize(
         @index : Int32,
@@ -47,6 +73,7 @@ module Facet
         @old_bytes : Int64,
         @new_bytes : Int64,
         @source_file : String,
+        @material_slots : Array(String) = [] of String,
       )
       end
     end
@@ -71,9 +98,18 @@ module Facet
     module ReplaceImage
       SUPPORTED_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/ktx2"}
 
+      private record ResolvedTarget,
+        index : Int32,
+        file_path : String,
+        new_name : String?,
+        slot_labels : Array(String)
+
       def self.apply(doc : Document, options : ReplaceImageOptions) : ReplaceImageReport
-        if options.replacements.empty?
-          raise ValidationError.new("replace-image requires at least one image replacement (--target/--with or --image TARGET=FILE)")
+        if options.replacements.empty? && options.material_slots.empty?
+          raise ValidationError.new("replace-image requires at least one image replacement (--target/--with, --image TARGET=FILE, or --material-slot MAT_GLOB:SLOT=FILE)")
+        end
+        if options.quality < 1 || options.quality > 100
+          raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
         end
 
         root = doc.root
@@ -87,39 +123,71 @@ module Facet
         new_buffers = doc.buffers.dup
         replaced_infos = [] of ReplacedImageInfo
 
+        resolved_targets = [] of ResolvedTarget
+
         options.replacements.each do |rep|
           idx = resolve_image_index(images, rep.target)
+          resolved_targets << ResolvedTarget.new(idx, rep.file_path, rep.new_name, [] of String)
+        end
+
+        options.material_slots.each do |ms_rep|
+          norm_slot = MaterialSlots.normalize_slot(ms_rep.slot)
+          matched_by_img = MaterialSlots.resolve_image_indices(root, [ms_rep.material_glob], [norm_slot])
+          if matched_by_img.empty?
+            available = MaterialSlots.bindings(root).map do |b|
+              "#{b.material_name || "mat_#{b.material_index}"}:#{b.slot}"
+            end.uniq!.join(", ")
+            raise ValidationError.new("No material slot matched '#{ms_rep.material_glob}:#{norm_slot}' (available: #{available})")
+          end
+
+          matched_by_img.each do |img_idx, matched_bindings|
+            target_idx = isolate_shared_image_if_needed(root, images, img_idx, matched_bindings)
+            slot_labels = matched_bindings.map { |b| "#{b.material_name || "mat_#{b.material_index}"}:#{b.slot}" }.uniq!.sort!
+            resolved_targets << ResolvedTarget.new(target_idx, ms_rep.file_path, ms_rep.new_name, slot_labels)
+          end
+        end
+
+        resolved_targets.each do |target|
+          idx = target.index
           img = images[idx]
 
-          if !File.exists?(rep.file_path) || File.directory?(rep.file_path)
-            raise IOError.new("Replacement image file not found: #{rep.file_path}")
+          if !File.exists?(target.file_path) || File.directory?(target.file_path)
+            raise IOError.new("Replacement image file not found: #{target.file_path}")
           end
 
           raw_old = doc.image_bytes(idx)
           old_fallback = img.mime_type || img.uri.try { |u| ImageInfo.mime_for_extension(File.extname(u)) }
           old_info = raw_old ? ImageInfo.inspect(raw_old, fallback_mime: old_fallback) : ImageInfo.new(old_fallback || "application/octet-stream", nil, nil, 0_i64, nil, nil)
 
-          new_slice = File.open(rep.file_path, "rb", &.getb_to_end)
-          new_fallback = ImageInfo.mime_for_extension(File.extname(rep.file_path))
+          new_slice = File.open(target.file_path, "rb", &.getb_to_end)
+          new_fallback = ImageInfo.mime_for_extension(File.extname(target.file_path))
           new_info = ImageInfo.inspect(new_slice, fallback_mime: new_fallback)
 
           unless SUPPORTED_MIMES.includes?(new_info.mime_type)
-            raise ValidationError.new("Unsupported replacement image format '#{new_info.mime_type}' for #{rep.file_path} (expected PNG, JPEG, WebP, or KTX2)")
+            raise ValidationError.new("Unsupported replacement image format '#{new_info.mime_type}' for #{target.file_path} (expected PNG, JPEG, WebP, or KTX2)")
           end
 
           normalized_mime = new_info.mime_type == "image/jpg" ? "image/jpeg" : new_info.mime_type
+          old_norm_mime = old_info.mime_type == "image/jpg" ? "image/jpeg" : old_info.mime_type
+
+          if options.preserve_format? && old_norm_mime != normalized_mime &&
+             Resize.supported_raster_mime?(old_norm_mime) && Resize.supported_raster_mime?(normalized_mime)
+            new_slice = transcode_preserving_format(new_slice, normalized_mime, old_norm_mime, options)
+            normalized_mime = old_norm_mime
+            new_info = ImageInfo.inspect(new_slice, fallback_mime: normalized_mime)
+          end
 
           new_buf_idx = new_buffers.size
           new_buffers << new_slice.as(Bytes?)
           views << Schema::BufferView.new(buffer: new_buf_idx, byte_offset: 0, byte_length: new_slice.size)
 
           old_name = img.name
-          new_name = rep.new_name || old_name
+          new_name = target.new_name || old_name
 
           img.buffer_view = views.size - 1
           img.mime_type = normalized_mime
           img.uri = nil
-          img.name = new_name if rep.new_name
+          img.name = new_name if target.new_name
 
           update_texture_extension_for_image(root, idx, normalized_mime)
 
@@ -135,7 +203,8 @@ module Facet
             new_height: new_info.height,
             old_bytes: old_info.byte_size,
             new_bytes: new_info.byte_size,
-            source_file: rep.file_path
+            source_file: target.file_path,
+            material_slots: target.slot_labels
           )
         end
 
@@ -150,6 +219,118 @@ module Facet
           bytes_after: bytes_after,
           replacements: replaced_infos
         )
+      end
+
+      private def self.transcode_preserving_format(
+        src_bytes : Bytes,
+        src_mime : String,
+        target_mime : String,
+        options : ReplaceImageOptions,
+      ) : Bytes
+        decoded = NativeImage.decode_rgba(src_bytes)
+        unless decoded
+          hint = (src_mime == "image/webp" && !NativeImage.has_libwebp?) ? " (WebP decoding requires libwebp support)" : ""
+          raise ParseError.new("Failed to decode replacement image (#{src_mime})#{hint}")
+        end
+
+        case target_mime
+        when "image/webp"
+          NativeImage.encode_webp(decoded, quality: options.quality, lossless: options.lossless?) ||
+            raise ValidationError.new("WebP encoding requires libwebp support")
+        when "image/png"
+          NativeImage.encode_png(decoded)
+        when "image/jpeg"
+          NativeImage.encode_jpeg(decoded, quality: options.quality)
+        else
+          src_bytes
+        end
+      end
+
+      private def self.isolate_shared_image_if_needed(
+        root : Schema::Root,
+        images : Array(Schema::Image),
+        img_idx : Int32,
+        matched_bindings : Array(MaterialSlots::Binding),
+      ) : Int32
+        all_bindings = MaterialSlots.bindings(root)
+        matched_keys = matched_bindings.map { |b| {b.material_index, b.slot, b.texture_index} }.to_set
+        unmatched_for_img = all_bindings.any? do |b|
+          b.image_index == img_idx && !matched_keys.includes?({b.material_index, b.slot, b.texture_index})
+        end
+        return img_idx unless unmatched_for_img
+
+        cloned_img = Schema::Image.from_json(images[img_idx].to_json)
+        new_img_idx = images.size
+        images << cloned_img
+
+        textures = root.textures
+        materials = root.materials
+        if textures && materials
+          matched_bindings.each do |b|
+            tex_idx = b.texture_index
+            next if tex_idx < 0 || tex_idx >= textures.size
+
+            tex_shared = all_bindings.any? do |other|
+              other.texture_index == tex_idx && !matched_keys.includes?({other.material_index, other.slot, other.texture_index})
+            end
+
+            target_tex_idx = tex_idx
+            if tex_shared
+              cloned_tex = Schema::Texture.from_json(textures[tex_idx].to_json)
+              target_tex_idx = textures.size
+              textures << cloned_tex
+              rebind_material_slot_texture(materials[b.material_index], b.slot, tex_idx, target_tex_idx)
+            end
+
+            set_texture_image_index(textures[target_tex_idx], new_img_idx)
+          end
+        end
+
+        new_img_idx
+      end
+
+      private def self.rebind_material_slot_texture(
+        mat : Schema::Material,
+        slot : String,
+        old_tex_idx : Int32,
+        new_tex_idx : Int32,
+      ) : Nil
+        case slot
+        when "basecolor"
+          if ti = mat.pbr_metallic_roughness.try(&.base_color_texture)
+            ti.index = new_tex_idx if ti.index == old_tex_idx
+          end
+        when "orm"
+          if ti = mat.pbr_metallic_roughness.try(&.metallic_roughness_texture)
+            ti.index = new_tex_idx if ti.index == old_tex_idx
+          end
+          if ti = mat.occlusion_texture
+            ti.index = new_tex_idx if ti.index == old_tex_idx
+          end
+        when "normal"
+          if ti = mat.normal_texture
+            ti.index = new_tex_idx if ti.index == old_tex_idx
+          end
+        when "emissive"
+          if ti = mat.emissive_texture
+            ti.index = new_tex_idx if ti.index == old_tex_idx
+          end
+        end
+      end
+
+      private def self.set_texture_image_index(tex : Schema::Texture, new_img_idx : Int32) : Nil
+        if !tex.source.nil?
+          tex.source = new_img_idx
+        end
+        if ext = tex.extensions
+          Schema::Extensions::TEXTURE_SOURCE_EXTENSIONS.each do |ext_name|
+            if ext_val = ext[ext_name]?.try(&.as_h?)
+              updated = ext_val.dup
+              updated["source"] = JSON::Any.new(new_img_idx.to_i64)
+              ext[ext_name] = JSON::Any.new(updated)
+            end
+          end
+        end
       end
 
       private def self.resolve_image_index(images : Array(Schema::Image), target : String) : Int32

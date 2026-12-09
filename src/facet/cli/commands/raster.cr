@@ -176,6 +176,8 @@ module Facet
       tile_height : Int32? = nil
       title : String? = nil
       labels = [] of String
+      label_from_glbs = [] of String
+      label_template : String? = nil
       quality = 90
       filter = "lanczos"
       diff_mode = false
@@ -219,6 +221,8 @@ module Facet
         v.split(',').each { |item| labels << item.strip }
       end
       cmd.parser.on("--label TEXT", "Single per-tile label (repeatable, in tile order)") { |v| labels << v }
+      cmd.parser.on("--label-from-glb PATH", "Stamp GLB stats ({tris}, {dc}, {size}, {vram}, etc.) onto tile/title labels (repeatable)") { |v| label_from_glbs << v }
+      cmd.parser.on("--label-template TEXT", "Custom label format template when using --label-from-glb (e.g. '{label} {tris}t {size}')") { |v| label_template = v }
       cmd.parser.on("--quality Q", "JPEG/WebP quality 1..100 (default: 90)") do |v|
         val = v.to_i32?
         (val && val >= 1 && val <= 100) ? (quality = val) : cmd.fail("Invalid --quality value: #{v}")
@@ -292,7 +296,9 @@ module Facet
         quality: quality,
         filter: filter,
         diff_mode: diff_mode,
-        diff_options: diff_opts
+        diff_options: diff_opts,
+        label_from_glbs: label_from_glbs,
+        label_template: label_template
       )
       rep = Facet.montage(positional, dest, opts)
       if cmd.json_mode?
@@ -313,7 +319,9 @@ module Facet
     end
 
     private def self.run_img_diff(args : Array(String), stdout : IO, stderr : IO) : Int32
+      pairs = [] of ImgDiff::PairInput
       heatmap_path : String? = nil
+      heatmap_dir : String? = nil
       gain = 4.0
       pixel_threshold = 8_u8
       bg_tolerance = 8_u8
@@ -325,8 +333,14 @@ module Facet
       quality = 90
       filter = "lanczos"
 
-      cmd = CommandParser.new("img-diff", "Usage: facet img-diff <before.png|webp|jpg> <after.png|webp|jpg> [options]")
-      cmd.parser.on("--heatmap PATH", "Write thermal difference heatmap PNG/WebP/JPG") { |v| heatmap_path = v }
+      cmd = CommandParser.new("img-diff", "Usage: facet img-diff (<before> <after> | --pair NAME=BEFORE:AFTER...) [options]")
+      cmd.parser.on("--pair SPEC", "Named before/after pair NAME=BEFORE:AFTER (repeatable)") do |v|
+        pairs << ImgDiff.parse_pair_spec(v)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --pair specification '#{v}'")
+      end
+      cmd.parser.on("--heatmap PATH", "Write thermal difference heatmap PNG/WebP/JPG (single-pair mode)") { |v| heatmap_path = v }
+      cmd.parser.on("--heatmap-dir DIR", "Directory for <name>_diff.png heatmaps when using --pair") { |v| heatmap_dir = v }
       cmd.parser.on("--gain F", "Heatmap amplification gain (default: 4.0)") do |v|
         val = v.to_f64?
         (val && val > 0.0) ? (gain = val) : cmd.fail("Invalid --gain value: #{v}")
@@ -364,17 +378,13 @@ module Facet
         (val && val >= 1 && val <= 100) ? (quality = val) : cmd.fail("Invalid --quality value: #{v}")
       end
       cmd.parser.on("--filter NAME", "Resize filter if dimensions differ (lanczos, bilinear, bicubic, nearest)") { |v| filter = v }
+      cmd.add_jobs("Parallel worker count for --pair mode (default: CPU count)")
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
         return code
       end
 
       positional = cmd.positional
-      if positional.size != 2
-        stderr.puts "Usage: facet img-diff <before.png|webp|jpg> <after.png|webp|jpg> [options]"
-        return 2
-      end
-
       opts = ImgDiff::Options.new(
         pixel_threshold: pixel_threshold,
         bg_tolerance: bg_tolerance,
@@ -388,6 +398,34 @@ module Facet
         max_fg_changed_percent: max_fg_changed,
         max_mae: max_mae
       )
+
+      if !pairs.empty?
+        unless positional.empty?
+          stderr.puts "Usage: facet img-diff (--pair NAME=BEFORE:AFTER)... [options]"
+          return 2
+        end
+        mrep = Facet.img_diff_pairs(pairs, opts, heatmap_dir: heatmap_dir, jobs: cmd.jobs)
+        if cmd.json_mode?
+          stdout.puts mrep.to_json
+        else
+          tag = mrep.passed? ? "PASS" : "FAIL"
+          stdout.puts "[#{tag}] #{mrep.passed_pairs}/#{mrep.total_pairs} pair(s) passed (min_ssim=#{mrep.min_ssim}, min_fg_ssim=#{mrep.min_fg_ssim}, max_fg_chg=#{mrep.max_fg_changed_percent}%)"
+          mrep.pairs.each do |nr|
+            r = nr.report
+            ptag = r.passed? ? "PASS" : "FAIL"
+            stdout.puts "  [#{ptag}] #{nr.name}: SSIM=#{r.ssim} | FG_SSIM=#{r.fg_ssim} | PSNR=#{r.psnr_db} dB | FG_CHG=#{r.fg_changed_percent}% | MAE=#{r.mae}"
+            stdout.puts "    Heatmap: #{r.heatmap}" if r.heatmap
+          end
+          mrep.failures.each { |f| stderr.puts "  Threshold failed: #{f}" }
+        end
+        return mrep.passed? ? 0 : 1
+      end
+
+      if positional.size != 2
+        stderr.puts "Usage: facet img-diff (<before.png|webp|jpg> <after.png|webp|jpg> | --pair NAME=BEFORE:AFTER...) [options]"
+        return 2
+      end
+
       rep = Facet.img_diff(positional[0], positional[1], opts)
       if cmd.json_mode?
         stdout.puts rep.to_json

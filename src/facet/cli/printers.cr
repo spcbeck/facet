@@ -9,9 +9,10 @@ module Facet
 
         Commands:
           inspect <path...>            Inspect glTF/GLB file(s) or directory (geometry, textures, anims, VRAM)
-          pack <input> -o <out.glb>    Pack .gltf and external resources into a self-contained .glb
+          pack <input> -o <out.glb>    Pack .gltf and external resources into .glb (--external-dir supported)
           unpack <input> -o <out.gltf> Unpack .glb into .gltf, .bin, and external image files
-          extract <file> -o <dir>      Extract embedded/data-URI images to a directory
+          extract <file> -o <dir>      Extract embedded/data-URI images (--material, --slot, --format)
+          externalize-images <in> ...  Link or extract embedded images to relative external URIs
           check <path...> [options]    Validate file(s) or directory (--deep, budgets, pipeline assertions)
           prune <input> -o <output>    Remove unreferenced nodes, meshes, materials, and buffer gaps
           dedup <input> -o <output>    Deduplicate identical images, samplers, textures, materials, accessors
@@ -142,6 +143,10 @@ module Facet
     private def self.print_check_result(r : Checker::CheckResult, io : IO) : Nil
       status = r.passed? ? "PASS" : "FAIL"
       io.puts "[#{status}] #{r.file} (#{r.error_count} error(s), #{r.warning_count} warning(s))"
+      if m = r.metrics
+        ext_str = (d = m.extents) ? " extents=[#{format_vec(d)}]" : ""
+        io.puts "  METRICS tris=#{m.triangles} dc=#{m.draw_calls} vram=#{format_bytes(m.estimated_vram_bytes)} size=#{format_bytes(m.file_size)}#{ext_str}"
+      end
       r.issues.each do |issue|
         io.puts "  #{issue.severity.upcase.ljust(7)} [#{issue.code}] #{issue.path}: #{issue.message}"
       end

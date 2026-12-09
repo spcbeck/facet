@@ -1,3 +1,5 @@
+require "digest/sha256"
+
 module Facet
   {% if file_exists?("#{__DIR__}/../../ext/imgproc/libwebp.ldflags") %}
     {% webp_flags = read_file("#{__DIR__}/../../ext/imgproc/libwebp.ldflags").strip %}
@@ -38,6 +40,15 @@ module Facet
       return if ptr.null? || w <= 0 || h <= 0
       byte_len = w.to_i64 * h.to_i64 * 4_i64
       DecodedRGBA.new(copy_and_free(ptr, byte_len), w, h)
+    end
+
+    def self.pixel_hash(bytes : Bytes) : {String, Int32, Int32}?
+      decoded = decode_rgba(bytes)
+      return unless decoded
+      digest = Digest::SHA256.new
+      digest.update("RGBA8:#{decoded.width}x#{decoded.height}:")
+      digest.update(decoded.pixels)
+      {digest.final.hexstring, decoded.width, decoded.height}
     end
 
     def self.resize_rgba(src : DecodedRGBA, target_w : Int32, target_h : Int32, filter : ResizeFilter | String = ResizeFilter::Lanczos) : DecodedRGBA

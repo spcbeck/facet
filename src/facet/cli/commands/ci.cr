@@ -4,6 +4,7 @@ module Facet
       min_bytes = 1024_i64
       top_n = 15
       images_only = false
+      pixel_hash = false
       external_dirs = [] of String
 
       cmd = CommandParser.new("audit-dups", "Usage: facet audit-dups <path...> [options]")
@@ -21,6 +22,8 @@ module Facet
         end
       end
       cmd.parser.on("--images-only", "Only audit embedded/referenced images (skip mesh geometry hashing)") { images_only = true }
+      cmd.parser.on("--pixel-hash", "Hash decoded RGBA8 pixels + dimensions (catches identical WebP/PNG textures)") { pixel_hash = true }
+      cmd.parser.on("--byte-hash", "Hash raw encoded container bytes (default)") { pixel_hash = false }
       cmd.parser.on("--external-dir DIR", "Include standalone image files in DIR when hashing images (repeatable)") { |v| external_dirs << v }
       cmd.add_jobs
       cmd.add_json
@@ -30,15 +33,15 @@ module Facet
 
       positional = cmd.positional
       if positional.empty? && external_dirs.empty?
-        stderr.puts "Usage: facet audit-dups <path...> [--external-dir DIR] [--min-bytes 1KB] [--top 15] [--images-only] [--jobs N] [--json]"
+        stderr.puts "Usage: facet audit-dups <path...> [--external-dir DIR] [--pixel-hash|--byte-hash] [--min-bytes 1KB] [--top 15] [--images-only] [--jobs N] [--json]"
         return 2
       end
 
-      report = Facet.audit_dups(positional, min_bytes: min_bytes, images_only: images_only, external_dirs: external_dirs, jobs: cmd.jobs)
+      report = Facet.audit_dups(positional, min_bytes: min_bytes, images_only: images_only, external_dirs: external_dirs, jobs: cmd.jobs, pixel_hash: pixel_hash)
       if cmd.json_mode?
         stdout.puts report.to_json
       else
-        stdout.puts "Audited #{report.total_files} file(s) in #{report.duration_ms} ms"
+        stdout.puts "Audited #{report.total_files} file(s) in #{report.duration_ms} ms (image hash=#{report.hash_mode})"
         stdout.puts "  Images scanned:     #{report.total_images} (#{report.duplicate_image_groups} duplicate group(s), wasted #{format_bytes(report.duplicate_image_wasted_bytes)}, cross-file #{format_bytes(report.cross_file_image_wasted_bytes)})"
         unless images_only
           stdout.puts "  Primitives scanned: #{report.total_primitives} (#{report.duplicate_mesh_groups} duplicate group(s), wasted #{format_bytes(report.duplicate_mesh_wasted_bytes)}, cross-file #{format_bytes(report.cross_file_mesh_wasted_bytes)})"
@@ -51,9 +54,10 @@ module Facet
             first = grp.occurrences[0]
             dims = (first.width && first.height) ? "#{first.width}x#{first.height}" : "?x?"
             scope = grp.cross_file? ? "cross-file" : "same-file"
-            stdout.puts "  #{idx + 1}. #{first.name || "(unnamed)"} (#{dims} #{first.mime_type}, #{format_bytes(grp.byte_size)} x#{grp.occurrences.size}, wasted #{format_bytes(grp.wasted_bytes)}, #{scope})"
+            fmts = grp.format_breakdown.keys.sort!.join("+")
+            stdout.puts "  #{idx + 1}. #{first.name || "(unnamed)"} (#{dims} #{fmts}, min #{format_bytes(grp.byte_size)} x#{grp.occurrences.size}, wasted #{format_bytes(grp.wasted_bytes)}, #{scope})"
             grp.occurrences.first(4).each do |occ|
-              stdout.puts "     - #{occ.file} [img #{occ.image_index}]"
+              stdout.puts "     - #{occ.file} [img #{occ.image_index}, #{occ.mime_type}, #{format_bytes(occ.byte_size)}]"
             end
             if grp.occurrences.size > 4
               stdout.puts "     - ... (+#{grp.occurrences.size - 4} more)"

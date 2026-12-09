@@ -44,6 +44,8 @@ module Facet
       getter? tangents : Bool
       getter? quantize : Bool
       getter? compress : Bool
+      getter skip_materials : Array(String)
+      getter protect_prefixes : Array(String)
       getter output_dir : String?
       getter jobs : Int32?
 
@@ -75,6 +77,8 @@ module Facet
         @tangents : Bool = false,
         @quantize : Bool = false,
         @compress : Bool = false,
+        @skip_materials : Array(String) = [] of String,
+        @protect_prefixes : Array(String) = [] of String,
         @output_dir : String? = nil,
         @jobs : Int32? = nil,
       )
@@ -217,6 +221,8 @@ module Facet
                              tangents: options.tangents?,
                              quantize: options.quantize?,
                              compress: options.compress?,
+                             skip_materials: options.skip_materials,
+                             protect_prefixes: options.protect_prefixes,
                              output_dir: default_dir,
                              jobs: options.jobs
                            )
@@ -265,11 +271,11 @@ module Facet
             Join.apply(
               doc,
               JoinOptions.new(
-                preserve_prefixes: options.preserve_prefixes,
+                preserve_prefixes: (options.preserve_prefixes + options.protect_prefixes).uniq,
                 preserve_nodes: options.preserve_nodes,
                 preserve_globs: options.preserve_globs,
                 preserve_markers: options.preserve_markers,
-                preserve_materials: options.preserve_materials,
+                preserve_materials: (options.preserve_materials + options.skip_materials).uniq,
                 merge_identical_anims: options.merge_identical_anims?
               )
             )
@@ -281,7 +287,9 @@ module Facet
               ratio: spec.ratio,
               error: options.error,
               lock_border: options.lock_border?,
-              weld: options.weld?
+              weld: options.weld?,
+              skip_materials: options.skip_materials,
+              protect_prefixes: options.protect_prefixes
             )
           )
 

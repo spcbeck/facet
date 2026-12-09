@@ -74,6 +74,7 @@ module Facet
       min_texel_density : Float64? = nil
       max_texel_density : Float64? = nil
       check_non_manifold = false
+      include_metrics = false
       config_path : String? = nil
       cache_dir : String? = nil
       cli_set = Set(String).new
@@ -277,6 +278,10 @@ module Facet
         strict = true
         cli_set << "strict"
       end
+      cmd.parser.on("--include-metrics", "Include geometry, draw calls, bounds, names, and VRAM metrics in JSON/summary output") do
+        include_metrics = true
+        cli_set << "include_metrics"
+      end
       cmd.parser.on("--config PATH", "JSON budget manifest with per-glob rules") { |v| config_path = v }
       cmd.parser.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
       cmd.add_jobs("Parallel worker count for batch mode (default: CPU count)")
@@ -320,7 +325,8 @@ module Facet
         max_uv_overlap: max_uv_overlap,
         min_texel_density: min_texel_density,
         max_texel_density: max_texel_density,
-        check_non_manifold: check_non_manifold
+        check_non_manifold: check_non_manifold,
+        include_metrics: include_metrics
       )
 
       budget_cfg = config_path.try { |path| BudgetConfig.load(path) }

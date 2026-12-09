@@ -105,6 +105,8 @@ module Facet
       lock_border = false
       vcache = true
       weld = true
+      skip_materials = [] of String
+      protect_prefixes = [] of String
 
       cmd = CommandParser.new("simplify", "Usage: facet simplify <input> -o <output> [options]")
       cmd.add_output
@@ -119,6 +121,14 @@ module Facet
       cmd.parser.on("--lock-border", "Lock topological mesh borders") { lock_border = true }
       cmd.parser.on("--no-vcache", "Skip vertex-cache / overdraw optimization") { vcache = false }
       cmd.parser.on("--no-weld", "Skip pre-simplification vertex weld") { weld = false }
+      cmd.parser.on("--skip-materials LIST", "Comma-separated/repeatable material name globs to skip decimating") do |v|
+        v.split(',').each { |item| s = item.strip; skip_materials << s unless s.empty? }
+      end
+      cmd.parser.on("--skip-material GLOB", "Material name glob to skip decimating (repeatable)") { |v| skip_materials << v unless v.empty? }
+      cmd.parser.on("--protect-prefixes LIST", "Comma-separated/repeatable node/mesh prefixes protected from simplification") do |v|
+        v.split(',').each { |item| s = item.strip; protect_prefixes << s unless s.empty? }
+      end
+      cmd.parser.on("--protect-prefix PREFIX", "Node/mesh prefix protected from simplification (repeatable)") { |v| protect_prefixes << v unless v.empty? }
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
         return code
@@ -136,7 +146,9 @@ module Facet
         error: error,
         lock_border: lock_border,
         vcache: vcache,
-        weld: weld
+        weld: weld,
+        skip_materials: skip_materials,
+        protect_prefixes: protect_prefixes
       )
       report = Facet.simplify(positional[0], dest, opts)
       if cmd.json_mode?
@@ -145,6 +157,7 @@ module Facet
         stdout.puts "Simplified #{positional[0]} -> #{dest}"
         stdout.puts "  Triangles: #{report.triangles_before} -> #{report.triangles_after}"
         stdout.puts "  Vertices:  #{report.vertices_before} -> #{report.vertices_after} (max_error=#{report.max_error})"
+        stdout.puts "  Protected: #{report.primitives_protected} primitive(s)" if report.primitives_protected > 0
         stdout.puts "  Payload:   #{format_bytes(report.bytes_before)} -> #{format_bytes(report.bytes_after)}"
         warn_draco_skipped(report.draco_primitives_skipped, stderr)
       end

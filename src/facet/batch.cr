@@ -90,7 +90,8 @@ module Facet
                     passed: cached_res.passed?,
                     error_count: cached_res.error_count,
                     warning_count: cached_res.warning_count,
-                    issues: cached_res.issues
+                    issues: cached_res.issues,
+                    metrics: cached_res.metrics
                   )
                 end
               rescue JSON::Error

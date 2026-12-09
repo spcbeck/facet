@@ -8,6 +8,8 @@ module Facet
       getter? lock_border : Bool
       getter? vcache : Bool
       getter? weld : Bool
+      getter skip_materials : Array(String)
+      getter protect_prefixes : Array(String)
 
       def initialize(
         @ratio : Float64 = 0.5,
@@ -15,6 +17,8 @@ module Facet
         @lock_border : Bool = false,
         @vcache : Bool = true,
         @weld : Bool = true,
+        @skip_materials : Array(String) = [] of String,
+        @protect_prefixes : Array(String) = [] of String,
       )
       end
     end
@@ -32,6 +36,7 @@ module Facet
       getter bytes_before : Int64
       getter bytes_after : Int64
       getter draco_primitives_skipped : Int32
+      getter primitives_protected : Int32 = 0
 
       def initialize(
         @primitives_processed : Int32,
@@ -44,6 +49,7 @@ module Facet
         @bytes_before : Int64,
         @bytes_after : Int64,
         @draco_primitives_skipped : Int32 = 0,
+        @primitives_protected : Int32 = 0,
       )
       end
     end
@@ -79,12 +85,25 @@ module Facet
 
         primitives_processed = 0
         primitives_simplified = 0
+        primitives_protected = 0
         draco_skipped = 0
         max_error = 0.0
         mutated = false
 
-        meshes.each do |mesh|
+        skip_mat_indices = resolve_skip_material_indices(root, options.skip_materials)
+        protected_meshes = resolve_protected_meshes(root, meshes, options.protect_prefixes)
+
+        meshes.each_with_index do |mesh, m_idx|
+          mesh_protected = protected_meshes.includes?(m_idx)
           mesh.primitives.each do |prim|
+            if mesh_protected
+              primitives_protected += 1
+              next
+            end
+            if (mat_idx = prim.material) && skip_mat_indices.includes?(mat_idx)
+              primitives_protected += 1
+              next
+            end
             if Schema::Extensions.draco_primitive?(prim)
               draco_skipped += 1
               next
@@ -308,8 +327,90 @@ module Facet
           max_error: max_error.round(6),
           bytes_before: bytes_before,
           bytes_after: bytes_after,
-          draco_primitives_skipped: draco_skipped
+          draco_primitives_skipped: draco_skipped,
+          primitives_protected: primitives_protected
         )
+      end
+
+      private def self.resolve_skip_material_indices(root : Schema::Root, globs : Array(String)) : Set(Int32)
+        result = Set(Int32).new
+        patterns = globs.reject(&.empty?)
+        return result if patterns.empty?
+
+        (root.materials || [] of Schema::Material).each_with_index do |mat, idx|
+          name = mat.name || ""
+          if patterns.any? { |pat| pat == "*" || Glob.match?(pat, name) }
+            result << idx
+          end
+        end
+        result
+      end
+
+      private def self.resolve_protected_meshes(
+        root : Schema::Root,
+        meshes : Array(Schema::Mesh),
+        prefixes : Array(String),
+      ) : Set(Int32)
+        result = Set(Int32).new
+        clean_prefixes = prefixes.reject(&.empty?)
+        return result if clean_prefixes.empty?
+
+        meshes.each_with_index do |mesh, m_idx|
+          if (m_name = mesh.name) && clean_prefixes.any? { |pref| m_name.starts_with?(pref) }
+            result << m_idx
+          end
+        end
+
+        nodes = root.nodes
+        return result if nodes.nil? || nodes.empty?
+
+        protected_nodes = Set(Int32).new
+        nodes.each_with_index do |node, n_idx|
+          if (n_name = node.name) && clean_prefixes.any? { |pref| n_name.starts_with?(pref) }
+            mark_node_subtree(nodes, n_idx, protected_nodes)
+          end
+        end
+
+        return result if protected_nodes.empty?
+
+        unprotected_mesh_refs = Set(Int32).new
+        nodes.each_with_index do |node, n_idx|
+          next if protected_nodes.includes?(n_idx)
+          if m_idx = node.mesh
+            unprotected_mesh_refs << m_idx
+          end
+        end
+
+        cloned_map = Hash(Int32, Int32).new
+        protected_nodes.each do |n_idx|
+          node = nodes[n_idx]
+          m_idx = node.mesh
+          next unless m_idx && m_idx >= 0 && m_idx < meshes.size
+
+          if unprotected_mesh_refs.includes?(m_idx) && !result.includes?(m_idx)
+            new_m_idx = cloned_map[m_idx]?
+            unless new_m_idx
+              cloned_mesh = Schema::Mesh.from_json(meshes[m_idx].to_json)
+              new_m_idx = meshes.size
+              meshes << cloned_mesh
+              cloned_map[m_idx] = new_m_idx
+            end
+            node.mesh = new_m_idx
+            result << new_m_idx
+          else
+            result << m_idx
+          end
+        end
+
+        result
+      end
+
+      private def self.mark_node_subtree(nodes : Array(Schema::Node), nid : Int32, out_set : Set(Int32)) : Nil
+        return if nid < 0 || nid >= nodes.size || out_set.includes?(nid)
+        out_set << nid
+        if children = nodes[nid].children
+          children.each { |child| mark_node_subtree(nodes, child, out_set) }
+        end
       end
     end
   end

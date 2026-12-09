@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **Decoded pixel-hash duplicate auditing (`Facet.audit_dups(..., pixel_hash: true)`):** Added `--pixel-hash` and per-format/duplicate breakdown statistics across embedded textures and external directories.
+- **External image extraction (`Facet::Transforms::ExternalizeImages`):** Added `--external-dir`, `--pixel-hash`, `--link-only`, `--format`, `--quality`, `--lossless`, material/slot filtering via `MaterialSlots` (`src/facet/material_slots.cr`), and CLI command support.
+- **Single-pass LOD & simplify protection:** Added `emit_lods`, `lod_output_dir`, `simplify_skip_materials`, `simplify_protect_prefixes`, `lod_skip_materials`, and `lod_protect_prefixes` in `OptimizeOptions`, `LodOptions`, `PipelineConfig`, and `Transforms::Simplify`.
+- **Expanded checking & raster diffs:** Added `include_metrics`, `check_animation_overlaps`, array `PREFIX=MIN` parsing in `BudgetConfig`, plus multi-diff and GLB render montage enhancements (`Facet::Raster::ImgDiff`, `Facet::Raster::Montage`).
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

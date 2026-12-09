@@ -22,8 +22,9 @@ module Facet
       property length_axis : String | Int32?
       property length_tol : Float64?
       property no_anim_overlaps : Bool?
+      property check_animation_overlaps : Bool?
       property forbid_node_prefixes : Array(String)?
-      property require_node_prefixes : Hash(String, Int32)?
+      property require_node_prefixes : Hash(String, Int32) | Array(String)?
       property check_uv_bounds : Bool?
       property min_uv_utilization : Float64?
       property check_degenerate_tris : Bool?
@@ -34,6 +35,7 @@ module Facet
       property min_texel_density : Float64?
       property max_texel_density : Float64?
       property check_non_manifold : Bool?
+      property include_metrics : Bool?
 
       def initialize(
         @match : String? = nil,
@@ -53,8 +55,9 @@ module Facet
         @length_axis : String | Int32? = nil,
         @length_tol : Float64? = nil,
         @no_anim_overlaps : Bool? = nil,
+        @check_animation_overlaps : Bool? = nil,
         @forbid_node_prefixes : Array(String)? = nil,
-        @require_node_prefixes : Hash(String, Int32)? = nil,
+        @require_node_prefixes : Hash(String, Int32) | Array(String)? = nil,
         @check_uv_bounds : Bool? = nil,
         @min_uv_utilization : Float64? = nil,
         @check_degenerate_tris : Bool? = nil,
@@ -65,6 +68,7 @@ module Facet
         @min_texel_density : Float64? = nil,
         @max_texel_density : Float64? = nil,
         @check_non_manifold : Bool? = nil,
+        @include_metrics : Bool? = nil,
       )
       end
     end
@@ -146,10 +150,10 @@ module Facet
              else
                parse_axis_opt(merged.length_axis)
              end
-      tol = cli_set.includes?("length_tol") ? cli_overrides.length_tol : (merged.length_tol || 0.25)
-      no_overlaps = cli_set.includes?("check_animation_overlaps") ? cli_overrides.check_animation_overlaps? : (merged.no_anim_overlaps == true)
+      tol = cli_set.includes?("length_tol") ? cli_overrides.length_tol : (merged.length_tol || cli_overrides.length_tol)
+      no_overlaps = cli_set.includes?("check_animation_overlaps") ? cli_overrides.check_animation_overlaps? : (merged.no_anim_overlaps == true || merged.check_animation_overlaps == true)
       forbid_pref = cli_set.includes?("forbid_node_prefixes") ? cli_overrides.forbid_node_prefixes : (merged.forbid_node_prefixes || [] of String)
-      req_pref = cli_set.includes?("require_node_prefixes") ? cli_overrides.require_node_prefixes : (merged.require_node_prefixes || Hash(String, Int32).new)
+      req_pref = cli_set.includes?("require_node_prefixes") ? cli_overrides.require_node_prefixes : parse_node_prefixes_opt(merged.require_node_prefixes)
       uv_bounds = cli_set.includes?("check_uv_bounds") ? cli_overrides.check_uv_bounds? : (merged.check_uv_bounds == true)
       min_uv_util = cli_set.includes?("min_uv_utilization") ? cli_overrides.min_uv_utilization : merged.min_uv_utilization
       deg_tris = cli_set.includes?("check_degenerate_tris") ? cli_overrides.check_degenerate_tris? : (merged.check_degenerate_tris == true)
@@ -160,6 +164,7 @@ module Facet
       min_td = cli_set.includes?("min_texel_density") ? cli_overrides.min_texel_density : merged.min_texel_density
       max_td = cli_set.includes?("max_texel_density") ? cli_overrides.max_texel_density : merged.max_texel_density
       chk_nm = cli_set.includes?("check_non_manifold") ? cli_overrides.check_non_manifold? : (merged.check_non_manifold == true)
+      inc_metrics = cli_set.includes?("include_metrics") ? cli_overrides.include_metrics? : (merged.include_metrics == true || cli_overrides.include_metrics?)
 
       Checker::CheckConfig.new(
         max_triangles: max_tris,
@@ -189,7 +194,8 @@ module Facet
         max_uv_overlap: max_uv_ov,
         min_texel_density: min_td,
         max_texel_density: max_td,
-        check_non_manifold: chk_nm
+        check_non_manifold: chk_nm,
+        include_metrics: inc_metrics
       )
     end
 
@@ -214,6 +220,7 @@ module Facet
       dst.length_axis = src.length_axis unless src.length_axis.nil?
       dst.length_tol = src.length_tol unless src.length_tol.nil?
       dst.no_anim_overlaps = src.no_anim_overlaps unless src.no_anim_overlaps.nil?
+      dst.check_animation_overlaps = src.check_animation_overlaps unless src.check_animation_overlaps.nil?
       dst.forbid_node_prefixes = src.forbid_node_prefixes unless src.forbid_node_prefixes.nil?
       dst.require_node_prefixes = src.require_node_prefixes unless src.require_node_prefixes.nil?
       dst.check_uv_bounds = src.check_uv_bounds unless src.check_uv_bounds.nil?
@@ -226,6 +233,34 @@ module Facet
       dst.min_texel_density = src.min_texel_density unless src.min_texel_density.nil?
       dst.max_texel_density = src.max_texel_density unless src.max_texel_density.nil?
       dst.check_non_manifold = src.check_non_manifold unless src.check_non_manifold.nil?
+      dst.include_metrics = src.include_metrics unless src.include_metrics.nil?
+    end
+
+    private def self.parse_node_prefixes_opt(val : Hash(String, Int32) | Array(String)?) : Hash(String, Int32)
+      case val
+      when Nil
+        Hash(String, Int32).new
+      when Hash(String, Int32)
+        val
+      when Array(String)
+        out = Hash(String, Int32).new
+        val.each do |entry|
+          if eq_idx = entry.rindex('=')
+            pref = entry[0...eq_idx]
+            min_val = entry[(eq_idx + 1)..].to_i32?
+            if !pref.empty? && min_val && min_val >= 0
+              out[pref] = min_val
+            else
+              raise ValidationError.new("Invalid require_node_prefixes entry '#{entry}' in budget config (expected PREFIX=MIN)")
+            end
+          elsif !entry.empty?
+            out[entry] = 1
+          end
+        end
+        out
+      else
+        Hash(String, Int32).new
+      end
     end
 
     private def self.parse_count_opt(val : String | Int64?) : Int64?

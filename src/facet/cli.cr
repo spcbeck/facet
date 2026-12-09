@@ -39,6 +39,8 @@ module Facet
         run_unpack(args[1..], stdout, stderr)
       when "extract"
         run_extract(args[1..], stdout, stderr)
+      when "externalize-images"
+        run_externalize_images(args[1..], stdout, stderr)
       when "check"
         run_check(args[1..], stdout, stderr)
       when "prune"

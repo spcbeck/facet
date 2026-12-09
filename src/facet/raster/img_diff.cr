@@ -85,6 +85,64 @@ module Facet
       end
     end
 
+    struct PairInput
+      getter name : String
+      getter before : String
+      getter after : String
+      getter heatmap_path : String?
+
+      def initialize(
+        @name : String,
+        @before : String,
+        @after : String,
+        @heatmap_path : String? = nil,
+      )
+      end
+    end
+
+    struct NamedReport
+      include JSON::Serializable
+
+      getter name : String
+      getter report : Report
+
+      def initialize(@name : String, @report : Report)
+      end
+    end
+
+    struct MultiReport
+      include JSON::Serializable
+
+      getter total_pairs : Int32
+      getter passed_pairs : Int32
+      getter failed_pairs : Int32
+      getter? passed : Bool
+      getter min_ssim : Float64
+      getter min_fg_ssim : Float64
+      getter min_psnr_db : Float64
+      getter max_mae : Float64
+      getter max_changed_percent : Float64
+      getter max_fg_changed_percent : Float64
+      getter failures : Array(String)
+      getter pairs : Array(NamedReport)
+
+      def initialize(
+        @total_pairs : Int32,
+        @passed_pairs : Int32,
+        @failed_pairs : Int32,
+        @passed : Bool,
+        @min_ssim : Float64,
+        @min_fg_ssim : Float64,
+        @min_psnr_db : Float64,
+        @max_mae : Float64,
+        @max_changed_percent : Float64,
+        @max_fg_changed_percent : Float64,
+        @failures : Array(String),
+        @pairs : Array(NamedReport),
+      )
+      end
+    end
+
     # Compare two RGBA buffers and optionally return a thermal difference heatmap.
     def self.compare_rgba(
       img_a : NativeImage::DecodedRGBA,
@@ -307,6 +365,103 @@ module Facet
       end
 
       report
+    end
+
+    def self.parse_pair_spec(spec : String) : PairInput
+      eq = spec.index('=')
+      unless eq && eq > 0 && eq < spec.size - 1
+        raise ValidationError.new("Invalid --pair specification '#{spec}' (expected NAME=BEFORE:AFTER)")
+      end
+      name = spec[0...eq].strip
+      rhs = spec[(eq + 1)..]
+
+      colon = find_pair_separator(rhs)
+      unless colon && colon > 0 && colon < rhs.size - 1
+        raise ValidationError.new("Invalid --pair specification '#{spec}' (expected NAME=BEFORE:AFTER)")
+      end
+      before = rhs[0...colon]
+      after = rhs[(colon + 1)..]
+      if name.empty? || before.empty? || after.empty?
+        raise ValidationError.new("Invalid --pair specification '#{spec}' (expected NAME=BEFORE:AFTER)")
+      end
+      PairInput.new(name: name, before: before, after: after)
+    end
+
+    def self.compare_pairs(
+      pairs : Array(PairInput),
+      options : Options = Options.new,
+      heatmap_dir : String? = nil,
+      jobs : Int32 = Parallel.default_jobs,
+    ) : MultiReport
+      raise ValidationError.new("img-diff requires at least one --pair entry") if pairs.empty?
+
+      if hdir = heatmap_dir
+        FileUtils.mkdir_p(hdir) unless hdir == "." || Dir.exists?(hdir)
+      end
+
+      named_reports = Parallel.map(pairs, jobs: jobs) do |pair|
+        heat_path = pair.heatmap_path || heatmap_dir.try do |dir|
+          safe_name = pair.name.gsub(/[^A-Za-z0-9._-]/, "_").gsub(/^\.+/, "")
+          safe_name = "pair" if safe_name.empty?
+          File.join(dir, "#{safe_name}_diff.png")
+        end
+
+        pair_opts = Options.new(
+          pixel_threshold: options.pixel_threshold,
+          bg_tolerance: options.bg_tolerance,
+          gain: options.gain,
+          heatmap_path: heat_path,
+          quality: options.quality,
+          filter: options.filter,
+          min_ssim: options.min_ssim,
+          min_fg_ssim: options.min_fg_ssim,
+          max_changed_percent: options.max_changed_percent,
+          max_fg_changed_percent: options.max_fg_changed_percent,
+          max_mae: options.max_mae
+        )
+        NamedReport.new(pair.name, compare(pair.before, pair.after, pair_opts))
+      end
+
+      passed_cnt = named_reports.count(&.report.passed?)
+      failed_cnt = named_reports.size - passed_cnt
+      failures = [] of String
+      named_reports.each do |nr|
+        next if nr.report.passed?
+        nr.report.failures.each do |f|
+          failures << "#{nr.name}: #{f}"
+        end
+      end
+
+      MultiReport.new(
+        total_pairs: named_reports.size,
+        passed_pairs: passed_cnt,
+        failed_pairs: failed_cnt,
+        passed: failed_cnt == 0,
+        min_ssim: named_reports.min_of(&.report.ssim),
+        min_fg_ssim: named_reports.min_of(&.report.fg_ssim),
+        min_psnr_db: named_reports.min_of(&.report.psnr_db),
+        max_mae: named_reports.max_of(&.report.mae),
+        max_changed_percent: named_reports.max_of(&.report.changed_percent),
+        max_fg_changed_percent: named_reports.max_of(&.report.fg_changed_percent),
+        failures: failures,
+        pairs: named_reports
+      )
+    end
+
+    private def self.find_pair_separator(rhs : String) : Int32?
+      i = 0
+      while i < rhs.size
+        if rhs[i] == ':'
+          # Skip Windows drive prefix like C:\ or C:/ at index 1
+          if i == 1 && rhs[0].ascii_letter? && i + 1 < rhs.size && (rhs[i + 1] == '\\' || rhs[i + 1] == '/')
+            i += 1
+            next
+          end
+          return i
+        end
+        i += 1
+      end
+      nil
     end
 
     private def self.sample_background(pixels : Bytes, w : Int32, h : Int32) : {Int32, Int32, Int32, Int32}

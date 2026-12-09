@@ -12,6 +12,8 @@ module Facet
       getter output_bytes : Int64
       getter images_embedded : Int32
       getter buffers_merged : Int32
+      getter images_externalized : Int32 = 0
+      getter images_linked : Int32 = 0
 
       def initialize(
         @input : String,
@@ -20,6 +22,8 @@ module Facet
         @output_bytes : Int64,
         @images_embedded : Int32,
         @buffers_merged : Int32,
+        @images_externalized : Int32 = 0,
+        @images_linked : Int32 = 0,
       )
       end
     end
@@ -41,6 +45,23 @@ module Facet
       end
     end
 
+    struct ExtractOptions
+      getter materials : Array(String)
+      getter slots : Array(String)
+      getter format : String
+      getter quality : Int32
+      getter? lossless : Bool
+
+      def initialize(
+        @materials : Array(String) = [] of String,
+        @slots : Array(String) = [] of String,
+        @format : String = "keep",
+        @quality : Int32 = 90,
+        @lossless : Bool = false,
+      )
+      end
+    end
+
     struct ExtractedImage
       include JSON::Serializable
 
@@ -51,6 +72,8 @@ module Facet
       getter width : Int32?
       getter height : Int32?
       getter byte_size : Int64
+      getter materials : Array(String) = [] of String
+      getter slots : Array(String) = [] of String
 
       def initialize(
         @index : Int32,
@@ -60,6 +83,8 @@ module Facet
         @width : Int32?,
         @height : Int32?,
         @byte_size : Int64,
+        @materials : Array(String) = [] of String,
+        @slots : Array(String) = [] of String,
       )
       end
     end
@@ -79,12 +104,42 @@ module Facet
       end
     end
 
-    def self.pack(input_path : String, output_path : String) : PackResult
+    def self.pack(
+      input_path : String,
+      output_path : String,
+      external_dir : String? = nil,
+      pixel_hash : Bool = false,
+      link_only : Bool = false,
+    ) : PackResult
       doc = Document.load(input_path, strict: true)
+      if ext_dir = external_dir
+        ext_opts = Transforms::ExternalizeImagesOptions.new(
+          external_dir: ext_dir,
+          pixel_hash: pixel_hash,
+          link_only: link_only
+        )
+        ext_rep = Transforms::ExternalizeImages.apply(doc, output_path, ext_opts, input_label: input_path)
+        res = pack_document(doc, output_path, input_label: input_path, keep_external_images: true)
+        return PackResult.new(
+          input: res.input,
+          output: res.output,
+          input_bytes: res.input_bytes,
+          output_bytes: res.output_bytes,
+          images_embedded: res.images_embedded,
+          buffers_merged: res.buffers_merged,
+          images_externalized: ext_rep.images_extracted,
+          images_linked: ext_rep.images_linked
+        )
+      end
       pack_document(doc, output_path, input_label: input_path)
     end
 
-    def self.pack_document(doc : Document, output_path : String, input_label : String? = nil) : PackResult
+    def self.pack_document(
+      doc : Document,
+      output_path : String,
+      input_label : String? = nil,
+      keep_external_images : Bool = false,
+    ) : PackResult
       root = doc.root
       input_bytes = doc.file_size
       input_name = input_label || doc.source_path || "<memory>"
@@ -135,7 +190,11 @@ module Facet
         views = root.buffer_views ||= [] of Schema::BufferView
         images.each_with_index do |img, idx|
           next unless img.buffer_view.nil?
-          next if img.uri.nil?
+          uri = img.uri
+          next if uri.nil?
+          if keep_external_images && !Document.data_uri?(uri)
+            next
+          end
 
           bytes = doc.image_bytes(idx, strict: true)
           next unless bytes
@@ -192,7 +251,12 @@ module Facet
       unpack_document(doc, output_path, input_label: input_path)
     end
 
-    def self.unpack_document(doc : Document, output_path : String, input_label : String? = nil) : UnpackResult
+    def self.unpack_document(
+      doc : Document,
+      output_path : String,
+      input_label : String? = nil,
+      keep_external_images : Bool = false,
+    ) : UnpackResult
       root = doc.root
       input_name = input_label || doc.source_path || "<memory>"
 
@@ -209,12 +273,18 @@ module Facet
         images.each_with_index do |img, idx|
           if bv_idx = img.buffer_view
             image_bv_indices << bv_idx
+          elsif keep_external_images
+            if uri = img.uri
+              unless Document.data_uri?(uri)
+                next
+              end
+            end
           end
 
           bytes = doc.image_bytes(idx, strict: true)
           next unless bytes
 
-          fallback_mime = img.mime_type || img.uri.try { |uri| ImageInfo.mime_for_extension(File.extname(uri)) }
+          fallback_mime = img.mime_type || img.uri.try { |img_uri| ImageInfo.mime_for_extension(File.extname(img_uri)) }
           info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
           ext = ImageInfo.extension_for_mime(info.mime_type)
 
@@ -338,7 +408,7 @@ module Facet
         root.buffers = nil
       end
 
-      File.write(output_path, doc.to_gltf_json(pretty: true))
+      FS.atomic_write(output_path, doc.to_gltf_json(pretty: true).to_slice)
 
       UnpackResult.new(
         input: input_name,
@@ -348,9 +418,9 @@ module Facet
       )
     end
 
-    def self.save_document(doc : Document, output_path : String) : Int64
+    def self.save_document(doc : Document, output_path : String, keep_external_images : Bool = false) : Int64
       if File.extname(output_path).downcase == ".gltf"
-        res = unpack_document(doc, output_path)
+        res = unpack_document(doc, output_path, keep_external_images: keep_external_images)
         out_dir = File.dirname(output_path)
         total = File.size(output_path).to_i64
         if bin_file = res.bin_file
@@ -363,12 +433,38 @@ module Facet
         end
         total
       else
-        pack_document(doc, output_path).output_bytes
+        pack_document(doc, output_path, keep_external_images: keep_external_images).output_bytes
       end
     end
 
-    def self.extract(input_path : String, output_dir : String) : ExtractResult
+    def self.extract(
+      input_path : String,
+      output_dir : String,
+      options : ExtractOptions = ExtractOptions.new,
+    ) : ExtractResult
+      fmt = options.format.strip.downcase
+      unless fmt == "keep" || fmt == "png" || fmt == "webp"
+        raise ValidationError.new("Unsupported extract format '#{options.format}' (expected keep, png, or webp)")
+      end
+      if options.quality < 1 || options.quality > 100
+        raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
+      end
+      if fmt == "webp" && !NativeImage.has_libwebp?
+        raise ValidationError.new("WebP encoding requires libwebp support")
+      end
+
       doc = Document.load(input_path, strict: true)
+      all_bindings = MaterialSlots.bindings(doc.root)
+      bindings_by_img = Hash(Int32, Array(MaterialSlots::Binding)).new
+      all_bindings.each do |b|
+        (bindings_by_img[b.image_index] ||= [] of MaterialSlots::Binding) << b
+      end
+
+      filter_active = !options.materials.empty? || !options.slots.empty?
+      allowed_indices : Hash(Int32, Array(MaterialSlots::Binding))? = if filter_active
+        MaterialSlots.resolve_image_indices(doc.root, options.materials, options.slots)
+      end
+
       Dir.mkdir_p(output_dir) unless Dir.exists?(output_dir)
 
       stem = File.basename(input_path, File.extname(input_path))
@@ -379,25 +475,55 @@ module Facet
 
       if images = doc.root.images
         images.each_with_index do |img, idx|
+          if allowed = allowed_indices
+            next unless allowed.has_key?(idx)
+          end
+
           bytes = doc.image_bytes(idx, strict: true)
           next unless bytes
 
-          fallback_mime = img.mime_type || img.uri.try { |uri| ImageInfo.mime_for_extension(File.extname(uri)) }
+          fallback_mime = img.mime_type || img.uri.try { |img_uri| ImageInfo.mime_for_extension(File.extname(img_uri)) }
           info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
-          ext = ImageInfo.extension_for_mime(info.mime_type)
 
+          out_bytes = bytes
+          out_info = info
+          if fmt != "keep"
+            target_mime = fmt == "png" ? "image/png" : "image/webp"
+            if info.mime_type != target_mime
+              decoded = NativeImage.decode_rgba(bytes)
+              unless decoded
+                hint = (info.mime_type == "image/webp" && !NativeImage.has_libwebp?) ? " (WebP decoding requires libwebp support)" : ""
+                raise ParseError.new("Failed to decode image [#{idx}] (#{info.mime_type}) for --format #{fmt}#{hint}")
+              end
+              out_bytes = if fmt == "png"
+                            NativeImage.encode_png(decoded)
+                          else
+                            NativeImage.encode_webp(decoded, quality: options.quality, lossless: options.lossless?) ||
+                              raise ValidationError.new("WebP encoding requires libwebp support")
+                          end
+              out_info = ImageInfo.inspect(out_bytes, fallback_mime: target_mime)
+            end
+          end
+
+          ext = ImageInfo.extension_for_mime(out_info.mime_type)
           filename = unique_image_filename(img.name, stem, idx, ext, used_filenames)
           dest = File.join(output_dir, filename)
-          File.write(dest, bytes)
+          File.write(dest, out_bytes)
+
+          bound = (allowed_indices.try(&.[idx]?) || bindings_by_img[idx]?) || [] of MaterialSlots::Binding
+          mat_names = bound.compact_map(&.material_name).uniq!.sort!
+          slot_names = bound.map(&.slot).uniq!.sort!
 
           extracted << ExtractedImage.new(
             index: idx,
             name: img.name,
             path: dest,
-            mime_type: info.mime_type,
-            width: info.width,
-            height: info.height,
-            byte_size: info.byte_size
+            mime_type: out_info.mime_type,
+            width: out_info.width,
+            height: out_info.height,
+            byte_size: out_info.byte_size,
+            materials: mat_names,
+            slots: slot_names
           )
         end
       end

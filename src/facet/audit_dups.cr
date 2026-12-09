@@ -3,6 +3,16 @@ require "json"
 
 module Facet
   module AuditDups
+    struct FormatBreakdown
+      include JSON::Serializable
+
+      getter count : Int32
+      getter total_bytes : Int64
+
+      def initialize(@count : Int32, @total_bytes : Int64)
+      end
+    end
+
     struct ImageOccurrence
       include JSON::Serializable
 
@@ -12,6 +22,7 @@ module Facet
       getter mime_type : String
       getter width : Int32?
       getter height : Int32?
+      getter byte_size : Int64 = 0_i64
 
       def initialize(
         @file : String,
@@ -20,6 +31,7 @@ module Facet
         @mime_type : String,
         @width : Int32?,
         @height : Int32?,
+        @byte_size : Int64 = 0_i64,
       )
       end
     end
@@ -32,6 +44,9 @@ module Facet
       getter wasted_bytes : Int64
       getter? cross_file : Bool
       getter occurrences : Array(ImageOccurrence)
+      getter hash_mode : String = "byte"
+      getter total_bytes : Int64 = 0_i64
+      getter format_breakdown : Hash(String, FormatBreakdown) = Hash(String, FormatBreakdown).new
 
       def initialize(
         @sha256 : String,
@@ -39,6 +54,9 @@ module Facet
         @wasted_bytes : Int64,
         @cross_file : Bool,
         @occurrences : Array(ImageOccurrence),
+        @hash_mode : String = "byte",
+        @total_bytes : Int64 = 0_i64,
+        @format_breakdown : Hash(String, FormatBreakdown) = Hash(String, FormatBreakdown).new,
       )
       end
     end
@@ -96,6 +114,9 @@ module Facet
       getter duration_ms : Float64
       getter image_groups : Array(ImageDupGroup)
       getter mesh_groups : Array(MeshDupGroup)
+      getter hash_mode : String = "byte"
+      getter image_format_breakdown : Hash(String, FormatBreakdown) = Hash(String, FormatBreakdown).new
+      getter duplicate_format_breakdown : Hash(String, FormatBreakdown) = Hash(String, FormatBreakdown).new
 
       def initialize(
         @total_files : Int32,
@@ -110,11 +131,14 @@ module Facet
         @duration_ms : Float64,
         @image_groups : Array(ImageDupGroup),
         @mesh_groups : Array(MeshDupGroup),
+        @hash_mode : String = "byte",
+        @image_format_breakdown : Hash(String, FormatBreakdown) = Hash(String, FormatBreakdown).new,
+        @duplicate_format_breakdown : Hash(String, FormatBreakdown) = Hash(String, FormatBreakdown).new,
       )
       end
     end
 
-    private record ScannedImage, sha256 : String, byte_size : Int64, occ : ImageOccurrence
+    private record ScannedImage, bucket_key : String, sha256 : String, hash_mode : String, byte_size : Int64, occ : ImageOccurrence
     private record ScannedMesh, sha256 : String, byte_size : Int64, occ : MeshOccurrence
     private record FileScan, images : Array(ScannedImage), meshes : Array(ScannedMesh), total_imgs : Int32, total_prims : Int32
 
@@ -125,34 +149,37 @@ module Facet
       images_only : Bool = false,
       external_dirs : Array(String) = [] of String,
       jobs : Int32 = Parallel.default_jobs,
+      pixel_hash : Bool = false,
     ) : AuditDupsReport
       files = paths.empty? ? [] of String : Batch.discover_assets(paths)
       ext_files = discover_external_images(external_dirs)
       t0 = Time.instant
 
       scans = Parallel.map(files, jobs: jobs) do |file|
-        scan_file(file, min_bytes: min_bytes, images_only: images_only)
+        scan_file(file, min_bytes: min_bytes, images_only: images_only, pixel_hash: pixel_hash)
       end
 
       ext_scans = if ext_files.empty?
                     [] of ScannedImage
                   else
                     ext_raw = Parallel.map(ext_files, jobs: jobs) do |img_path|
-                      scan_external_image(img_path, min_bytes: min_bytes)
+                      scan_external_image(img_path, min_bytes: min_bytes, pixel_hash: pixel_hash)
                     end
                     ext_raw.compact
                   end
 
-      img_buckets = Hash(String, {Int64, Array(ImageOccurrence)}).new
+      img_buckets = Hash(String, {String, String, Array(ImageOccurrence)}).new
       mesh_buckets = Hash(String, {Int64, Array(MeshOccurrence)}).new
+      image_fmt_counts = Hash(String, {Int32, Int64}).new
       total_images = ext_scans.size
       total_primitives = 0
 
       ext_scans.each do |item|
-        if bucket = img_buckets[item.sha256]?
-          bucket[1] << item.occ
+        record_format_stat(image_fmt_counts, item.occ.mime_type, item.byte_size)
+        if bucket = img_buckets[item.bucket_key]?
+          bucket[2] << item.occ
         else
-          img_buckets[item.sha256] = {item.byte_size, [item.occ]}
+          img_buckets[item.bucket_key] = {item.sha256, item.hash_mode, [item.occ]}
         end
       end
 
@@ -160,10 +187,11 @@ module Facet
         total_images += sc.total_imgs
         total_primitives += sc.total_prims
         sc.images.each do |item|
-          if bucket = img_buckets[item.sha256]?
-            bucket[1] << item.occ
+          record_format_stat(image_fmt_counts, item.occ.mime_type, item.byte_size)
+          if bucket = img_buckets[item.bucket_key]?
+            bucket[2] << item.occ
           else
-            img_buckets[item.sha256] = {item.byte_size, [item.occ]}
+            img_buckets[item.bucket_key] = {item.sha256, item.hash_mode, [item.occ]}
           end
         end
         sc.meshes.each do |item|
@@ -178,19 +206,32 @@ module Facet
       image_groups = [] of ImageDupGroup
       dup_img_waste = 0_i64
       cross_img_waste = 0_i64
+      dup_fmt_counts = Hash(String, {Int32, Int64}).new
 
-      img_buckets.each do |sha, (sz, occs)|
+      img_buckets.each_value do |(sha, mode, occs)|
         next if occs.size < 2
-        wasted = sz * (occs.size.to_i64 - 1_i64)
+        total_bytes = occs.sum(&.byte_size)
+        min_sz = occs.min_of(&.byte_size)
+        wasted = ::Math.max(0_i64, total_bytes - min_sz)
         cross = occs.map(&.file).uniq!.size > 1
         dup_img_waste += wasted
         cross_img_waste += wasted if cross
+
+        grp_fmt_counts = Hash(String, {Int32, Int64}).new
+        occs.each do |occ|
+          record_format_stat(grp_fmt_counts, occ.mime_type, occ.byte_size)
+          record_format_stat(dup_fmt_counts, occ.mime_type, occ.byte_size)
+        end
+
         image_groups << ImageDupGroup.new(
           sha256: sha,
-          byte_size: sz,
+          byte_size: min_sz,
           wasted_bytes: wasted,
           cross_file: cross,
-          occurrences: occs
+          occurrences: occs,
+          hash_mode: mode,
+          total_bytes: total_bytes,
+          format_breakdown: finalize_format_breakdown(grp_fmt_counts)
         )
       end
       image_groups.sort! { |a, b| b.wasted_bytes <=> a.wasted_bytes }
@@ -228,11 +269,49 @@ module Facet
         cross_file_mesh_wasted_bytes: cross_mesh_waste,
         duration_ms: duration_ms,
         image_groups: image_groups,
-        mesh_groups: mesh_groups
+        mesh_groups: mesh_groups,
+        hash_mode: pixel_hash ? "pixel" : "byte",
+        image_format_breakdown: finalize_format_breakdown(image_fmt_counts),
+        duplicate_format_breakdown: finalize_format_breakdown(dup_fmt_counts)
       )
     end
 
-    private def self.scan_file(file : String, min_bytes : Int64, images_only : Bool) : FileScan
+    private def self.record_format_stat(
+      counts : Hash(String, {Int32, Int64}),
+      mime : String,
+      byte_size : Int64,
+    ) : Nil
+      if cur = counts[mime]?
+        counts[mime] = {cur[0] + 1, cur[1] + byte_size}
+      else
+        counts[mime] = {1, byte_size}
+      end
+    end
+
+    private def self.finalize_format_breakdown(
+      counts : Hash(String, {Int32, Int64}),
+    ) : Hash(String, FormatBreakdown)
+      out = Hash(String, FormatBreakdown).new
+      counts.each do |mime, (cnt, bytes)|
+        out[mime] = FormatBreakdown.new(cnt, bytes)
+      end
+      out
+    end
+
+    private def self.compute_image_hash(bytes : Bytes, pixel_hash : Bool) : {String, String, String, Int32?, Int32?}
+      if pixel_hash
+        if px = NativeImage.pixel_hash(bytes)
+          hex, w, h = px
+          return {"px:#{hex}", hex, "pixel", w, h}
+        end
+        raw_hex = Digest::SHA256.hexdigest(bytes)
+        return {"raw:#{raw_hex}", raw_hex, "byte_fallback", nil, nil}
+      end
+      raw_hex = Digest::SHA256.hexdigest(bytes)
+      {"raw:#{raw_hex}", raw_hex, "byte", nil, nil}
+    end
+
+    private def self.scan_file(file : String, min_bytes : Int64, images_only : Bool, pixel_hash : Bool) : FileScan
       doc = Document.load(file, strict: false)
       root = doc.root
 
@@ -243,16 +322,17 @@ module Facet
         next unless bytes && bytes.size.to_i64 >= min_bytes
         fallback_mime = img.mime_type || img.uri.try { |u| ImageInfo.mime_for_extension(File.extname(u)) }
         info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
-        sha = Digest::SHA256.hexdigest(bytes)
+        bucket_key, sha, mode, dec_w, dec_h = compute_image_hash(bytes, pixel_hash)
         occ = ImageOccurrence.new(
           file: file,
           image_index: idx,
           name: img.name,
           mime_type: info.mime_type,
-          width: info.width,
-          height: info.height
+          width: info.width || dec_w,
+          height: info.height || dec_h,
+          byte_size: bytes.size.to_i64
         )
-        scanned_imgs << ScannedImage.new(sha, bytes.size.to_i64, occ)
+        scanned_imgs << ScannedImage.new(bucket_key, sha, mode, bytes.size.to_i64, occ)
       end
 
       scanned_meshes = [] of ScannedMesh
@@ -380,22 +460,23 @@ module Facet
       files.uniq.sort!
     end
 
-    private def self.scan_external_image(img_path : String, min_bytes : Int64) : ScannedImage?
+    private def self.scan_external_image(img_path : String, min_bytes : Int64, pixel_hash : Bool) : ScannedImage?
       bytes = File.read(img_path).to_slice
       return if bytes.size.to_i64 < min_bytes
 
       fallback_mime = ImageInfo.mime_for_extension(File.extname(img_path))
       info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
-      sha = Digest::SHA256.hexdigest(bytes)
+      bucket_key, sha, mode, dec_w, dec_h = compute_image_hash(bytes, pixel_hash)
       occ = ImageOccurrence.new(
         file: img_path,
         image_index: -1,
         name: File.basename(img_path),
         mime_type: info.mime_type,
-        width: info.width,
-        height: info.height,
+        width: info.width || dec_w,
+        height: info.height || dec_h,
+        byte_size: bytes.size.to_i64
       )
-      ScannedImage.new(sha, bytes.size.to_i64, occ)
+      ScannedImage.new(bucket_key, sha, mode, bytes.size.to_i64, occ)
     rescue IO::Error | Facet::Error
       nil
     end
