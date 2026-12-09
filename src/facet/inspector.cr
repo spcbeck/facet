@@ -1,6 +1,7 @@
 require "json"
 
 module Facet
+  # Geometry, material, texture, animation, and estimated VRAM inspector for glTF 2.0 / GLB assets.
   module Inspector
     struct MeshSummary
       include JSON::Serializable

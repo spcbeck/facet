@@ -37,6 +37,7 @@ module Facet
       getter animated_groups_merged : Int32
       getter bytes_before : Int64
       getter bytes_after : Int64
+      getter draco_primitives_skipped : Int32
 
       def initialize(
         @draw_calls_before : Int32,
@@ -47,6 +48,7 @@ module Facet
         @bytes_before : Int64,
         @bytes_after : Int64,
         @animated_groups_merged : Int32 = 0,
+        @draco_primitives_skipped : Int32 = 0,
       )
       end
     end
@@ -65,6 +67,7 @@ module Facet
         root = doc.root
         before_insp = DocumentMetrics.summarize(doc)
         bytes_before = GraphRefs.document_payload_bytes(doc)
+        draco_skipped = Schema::Extensions.count_draco_primitives(root)
 
         nodes = root.nodes
         meshes = root.meshes
@@ -78,7 +81,8 @@ module Facet
             meshes_after: before_insp.meshes,
             merged_groups: 0,
             bytes_before: bytes_before,
-            bytes_after: bytes_before
+            bytes_after: bytes_before,
+            draco_primitives_skipped: draco_skipped
           )
         end
 
@@ -92,7 +96,8 @@ module Facet
             meshes_after: before_insp.meshes,
             merged_groups: 0,
             bytes_before: bytes_before,
-            bytes_after: bytes_before
+            bytes_after: bytes_before,
+            draco_primitives_skipped: draco_skipped
           )
         end
 
@@ -210,7 +215,8 @@ module Facet
             merged_groups: 0,
             bytes_before: bytes_before,
             bytes_after: bytes_before,
-            animated_groups_merged: 0
+            animated_groups_merged: 0,
+            draco_primitives_skipped: draco_skipped
           )
         end
 
@@ -231,7 +237,8 @@ module Facet
           merged_groups: static_groups_merged + anim_groups_merged,
           bytes_before: bytes_before,
           bytes_after: bytes_after,
-          animated_groups_merged: anim_groups_merged
+          animated_groups_merged: anim_groups_merged,
+          draco_primitives_skipped: draco_skipped
         )
       end
     end

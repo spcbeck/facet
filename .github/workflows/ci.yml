@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Format & Ameba
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+
+      - name: Check formatting
+        run: crystal tool format --check src spec
+
+      - name: Resolve Crystal version
+        id: crystal-ver
+        run: echo "version=$(crystal --version | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Ameba binary
+        id: ameba-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/ameba
+          key: ameba-${{ runner.os }}-${{ steps.crystal-ver.outputs.version }}
+
+      - name: Build Ameba
+        if: steps.ameba-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/crystal-ameba/ameba.git /tmp/ameba
+          cd /tmp/ameba
+          shards install
+          shards build --release
+          mkdir -p ~/.local/bin
+          cp bin/ameba ~/.local/bin/ameba
+
+      - name: Run Ameba
+        run: ~/.local/bin/ameba --no-color
+
+  test:
+    name: Build & Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+
+      - name: Install native dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebp-dev pkg-config
+
+      - name: Install native dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install webp pkg-config
+
+      - name: Cache native static archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            ext/meshoptimizer/libmeshoptimizer.a
+            ext/imgproc/libfacet_imgproc.a
+            ext/imgproc/libwebp.ldflags
+            ext/basisu/libfacet_basisu.a
+            ext/basisu/libbasisu.flags
+          key: ${{ runner.os }}-ext-${{ hashFiles('ext/**') }}
+
+      - name: Build C/C++ native extensions
+        run: sh ext/build_all.sh
+
+      - name: Check compiler warnings
+        run: crystal build --no-codegen --warnings all src/facet/cli_main.cr
+
+      - name: Run specs
+        run: crystal spec
+
+      - name: Run specs with execution_context
+        run: crystal spec -Dexecution_context
+
+      - name: Build release binary
+        run: |
+          shards build --release -Dexecution_context
+          ./bin/facet --version

@@ -108,6 +108,10 @@ module Facet
       read_component(index, 0)
     end
 
+    def read_raw_component(index : Int32, comp : Int32) : Float64
+      read_component(index, comp, normalized: false)
+    end
+
     def read_vec2(index : Int32) : Math::Vec2
       Math::Vec2.new(
         read_component(index, 0),
@@ -156,26 +160,38 @@ module Facet
       sparse = @accessor.sparse
       return unless sparse
 
+      raise ParseError.new("Invalid sparse accessor count: #{sparse.count}") if sparse.count < 0
+
+      idx_offset = sparse.indices.byte_offset || 0
+      val_offset = sparse.values.byte_offset || 0
+      if idx_offset < 0 || val_offset < 0
+        raise ParseError.new("Invalid negative sparse byteOffset")
+      end
+
+      comp_type = sparse.indices.component_type
+      unless comp_type == UNSIGNED_BYTE || comp_type == UNSIGNED_SHORT || comp_type == UNSIGNED_INT
+        raise ParseError.new("Invalid sparse index componentType: #{comp_type}")
+      end
+
       idx_bv = sparse.indices.buffer_view
       val_bv = sparse.values.buffer_view
       idx_bytes = @document.buffer_view_bytes(idx_bv)
       val_bytes = @document.buffer_view_bytes(val_bv)
       return unless idx_bytes && val_bytes
 
-      idx_offset = sparse.indices.byte_offset || 0
-      idx_stride = self.class.component_byte_size(sparse.indices.component_type)
+      idx_stride = self.class.component_byte_size(comp_type)
       map = Hash(Int32, Int32).new(initial_capacity: sparse.count)
 
       sparse.count.times do |slot|
         pos = idx_offset + slot * idx_stride
         break if pos + idx_stride > idx_bytes.size
-        elem_idx = read_raw_uint(idx_bytes, pos, sparse.indices.component_type).to_i32
+        elem_idx = read_raw_uint(idx_bytes, pos, comp_type).to_i32
         map[elem_idx] = slot
       end
 
       @sparse_map = map
       @sparse_values_bytes = val_bytes
-      @sparse_values_offset = sparse.values.byte_offset || 0
+      @sparse_values_offset = val_offset
     end
 
     private def sparse_slot(index : Int32) : Int32?
@@ -190,22 +206,22 @@ module Facet
       end
     end
 
-    private def read_component(index : Int32, comp : Int32) : Float64
+    private def read_component(index : Int32, comp : Int32, normalized : Bool = @normalized) : Float64
       validate_index!(index)
       raise IndexError.new("Component #{comp} out of bounds for #{@accessor.type}") if comp >= @component_count
 
       if (slot = sparse_slot(index)) && (bytes = @sparse_values_bytes)
         offset = @sparse_values_offset + slot * @element_byte_size + comp * @component_size
-        return read_raw_float(bytes, offset)
+        return read_raw_float(bytes, offset, normalized)
       end
 
       bytes = @view_bytes
       return 0.0 unless bytes
       offset = @base_offset + index * @stride + comp * @component_size
-      read_raw_float(bytes, offset)
+      read_raw_float(bytes, offset, normalized)
     end
 
-    private def read_raw_float(bytes : Bytes, offset : Int32) : Float64
+    private def read_raw_float(bytes : Bytes, offset : Int32, normalized : Bool = @normalized) : Float64
       if offset < 0 || offset + @component_size > bytes.size
         raise ParseError.new("Accessor read out of bufferView bounds (offset=#{offset}, size=#{bytes.size})")
       end
@@ -216,16 +232,16 @@ module Facet
         IO::ByteFormat::LittleEndian.decode(Float32, slice).to_f64
       when UNSIGNED_BYTE
         v = slice[0].to_f64
-        @normalized ? (v / 255.0) : v
+        normalized ? (v / 255.0) : v
       when BYTE
         v = slice[0].to_i8!.to_f64
-        @normalized ? ::Math.max(v / 127.0, -1.0) : v
+        normalized ? ::Math.max(v / 127.0, -1.0) : v
       when UNSIGNED_SHORT
         v = IO::ByteFormat::LittleEndian.decode(UInt16, slice).to_f64
-        @normalized ? (v / 65535.0) : v
+        normalized ? (v / 65535.0) : v
       when SHORT
         v = IO::ByteFormat::LittleEndian.decode(Int16, slice).to_f64
-        @normalized ? ::Math.max(v / 32767.0, -1.0) : v
+        normalized ? ::Math.max(v / 32767.0, -1.0) : v
       when UNSIGNED_INT
         IO::ByteFormat::LittleEndian.decode(UInt32, slice).to_f64
       else

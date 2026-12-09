@@ -28,6 +28,7 @@ module Facet
       getter geometry_bytes_after : Int64
       getter bytes_before : Int64
       getter bytes_after : Int64
+      getter draco_primitives_skipped : Int32
 
       def initialize(
         @views_compressed : Int32,
@@ -36,6 +37,7 @@ module Facet
         @geometry_bytes_after : Int64,
         @bytes_before : Int64,
         @bytes_after : Int64,
+        @draco_primitives_skipped : Int32 = 0,
       )
       end
     end
@@ -83,9 +85,14 @@ module Facet
         # Collect unique vertex attribute accessors and index accessors (with mode consistency check)
         vert_attr_names = Hash(Int32, String).new
         index_modes = Hash(Int32, String).new
+        draco_skipped = 0
 
         meshes.each do |mesh|
           mesh.primitives.each do |prim|
+            if Schema::Extensions.draco_primitive?(prim)
+              draco_skipped += 1
+              next
+            end
             prim.attributes.each do |attr_name, acc_idx|
               vert_attr_names[acc_idx] ||= attr_name
             end
@@ -294,7 +301,8 @@ module Facet
           geometry_bytes_before: geom_before,
           geometry_bytes_after: DocumentMetrics.geometry_bytes(doc),
           bytes_before: bytes_before,
-          bytes_after: GraphRefs.document_payload_bytes(doc)
+          bytes_after: GraphRefs.document_payload_bytes(doc),
+          draco_primitives_skipped: draco_skipped
         )
       end
 

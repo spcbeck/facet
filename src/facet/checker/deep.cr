@@ -91,12 +91,16 @@ module Facet
             end
           end
         else
-          view = doc.accessor_view(idx)
+          view = begin
+            doc.accessor_view(idx)
+          rescue ParseError
+            nil
+          end
           if view
             scanned = true
             acc.count.times do |i|
               comp_count.times do |comp|
-                v = read_view_component(view, acc.type, i, comp)
+                v = view.read_raw_component(i, comp)
                 if need_finite && !v.finite?
                   non_finite_count += 1
                 elsif need_minmax && v.finite?

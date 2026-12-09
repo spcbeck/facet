@@ -28,6 +28,7 @@ module Facet
       getter uvs_quantized : Int32
       getter bytes_before : Int64
       getter bytes_after : Int64
+      getter draco_primitives_skipped : Int32
 
       def initialize(
         @positions_quantized : Int32,
@@ -36,6 +37,7 @@ module Facet
         @uvs_quantized : Int32,
         @bytes_before : Int64,
         @bytes_after : Int64,
+        @draco_primitives_skipped : Int32 = 0,
       )
       end
     end
@@ -62,6 +64,7 @@ module Facet
         norm_count = 0
         tan_count = 0
         uv_count = 0
+        draco_skipped = 0
 
         # 1. Position quantization (bake offset + uniform scale into static leaf nodes)
         if options.quantize_positions?
@@ -75,6 +78,11 @@ module Facet
 
         meshes.each do |mesh|
           mesh.primitives.each do |prim|
+            if Schema::Extensions.draco_primitive?(prim)
+              draco_skipped += 1
+              next
+            end
+
             if options.quantize_normals?
               if n_idx = prim.attributes["NORMAL"]?
                 if !quantized_norm_accs.includes?(n_idx) && quantize_normal_accessor!(doc, n_idx, accessors, views, new_buffers)
@@ -119,7 +127,8 @@ module Facet
           tangents_quantized: tan_count,
           uvs_quantized: uv_count,
           bytes_before: bytes_before,
-          bytes_after: bytes_after
+          bytes_after: bytes_after,
+          draco_primitives_skipped: draco_skipped
         )
       end
 
@@ -160,6 +169,7 @@ module Facet
           next if mesh.primitives.empty?
           has_morphs = mesh.primitives.any? { |p| (t = p.targets) && !t.empty? }
           next if has_morphs
+          next if mesh.primitives.any? { |p| Schema::Extensions.draco_primitive?(p) }
 
           n_list = mesh_to_nodes[m_idx]?
           next if n_list.nil? || n_list.empty?

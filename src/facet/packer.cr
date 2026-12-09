@@ -1,6 +1,7 @@
 require "json"
 
 module Facet
+  # Serializer and container converter between `.gltf` + external resources and binary `.glb` files.
   module Packer
     struct PackResult
       include JSON::Serializable

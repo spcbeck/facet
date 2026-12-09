@@ -1,12 +1,16 @@
 # facet
 
-A fast, native **glTF 2.0 / GLB** library and 3D asset pipeline CLI written in Crystal, backed by vendored C/C++ libraries (`meshoptimizer`, `stb_image*`, `basis_universal`, and optional `libwebp`).
+A fast, native **glTF 2.0 / GLB** library and 3D asset pipeline CLI written in Crystal with zero runtime Crystal shard dependencies, backed by vendored C/C++ libraries (`meshoptimizer`, `stb_image*`, `basis_universal`, and optional `libwebp`).
 
 ## Installation
 
+### Prebuilt binaries
+
+Prebuilt archives for Linux (`x86_64`) and macOS (`arm64`) are published on **GitHub Releases** for tagged `v*` versions.
+
 ### Build from source
 
-Build native static libraries (`ext/meshoptimizer` and `ext/imgproc`) once, then build with `-Dexecution_context` for multi-core parallel batch execution (`--jobs N`):
+Build the vendored C/C++ static libraries (`ext/meshoptimizer`, `ext/imgproc`, and `ext/basisu` — with optional `libwebp` via `pkg-config`/Homebrew) once, then compile with `-Dexecution_context` for multi-core parallel batch execution (`--jobs N`):
 
 ```sh
 sh ext/build_all.sh
@@ -27,23 +31,20 @@ dependencies:
 
 ## CLI Usage
 
+Run `facet help <command>` or `facet <command> --help` for full flags on any of the 37 subcommands (`-v`/`--version`, `-h`/`--help`).
+
+```sh
+# Generate shell completions
+facet completions zsh > ~/.zfunc/_facet
+```
+
+### Inspect, Validate & CI Reporting
+
 ```sh
 # Inspect a file or an entire asset directory (supports --jobs N and fast --animations-only)
 facet inspect model.glb
 facet inspect assets/ --jobs 8 --json
 facet inspect assets/ --animations-only --json
-
-# Pack .gltf (+ external .bin / textures) into a self-contained .glb
-facet pack scene.gltf -o scene.glb
-
-# Unpack .glb into .gltf + external .bin and extracted image files
-facet unpack scene.glb -o unpacked/scene.gltf
-
-# Extract all embedded or data-URI textures to a directory
-facet extract scene.glb -o textures/
-
-# Swap embedded image(s) in place without unpacking or re-baking
-facet replace-image ship.glb -o ship_livery.glb --target albedo --with new_livery.png
 
 # Validate glTF 2.0 structure, binary data (--deep), CI budgets, per-category manifest (--config), and pipeline assertions
 facet check model.glb --deep --max-triangles 50k --max-draw-calls 20 --max-texture-size 2048 --max-file-size 5MB --require-pow2
@@ -56,11 +57,46 @@ facet diff ship_v1.glb ship_v2.glb
 # Find duplicate embedded images & identical meshes across your asset library
 facet audit-dups assets/ --top 15
 
+# Generate Markdown, HTML, SARIF, or JSON CI/CD asset reports
+facet report assets/ --format sarif -o report.sarif --config budgets.json --deep --fail-on-error
+
+# Poll paths and auto-run check, optimize, or tex on modified assets
+facet watch assets/ --action check --config budgets.json --interval 500
+```
+
+### Container I/O & Embedded Resource Editing
+
+```sh
+# Pack .gltf (+ external .bin / textures) into a self-contained .glb
+facet pack scene.gltf -o scene.glb
+
+# Unpack .glb into .gltf + external .bin and extracted image files
+facet unpack scene.glb -o unpacked/scene.gltf
+
+# Extract all embedded or data-URI textures to a directory
+facet extract scene.glb -o textures/
+
+# Swap embedded image(s) in place without unpacking or re-baking
+facet replace-image ship.glb -o ship_livery.glb --target albedo --with new_livery.png
+```
+
+### Geometry, Scene, Skinning & Material Transforms
+
+```sh
 # Merge static meshes sharing materials to cut draw calls (protecting swappable variant subtrees)
 facet join ship.glb -o ship_joined.glb --preserve-prefix Variant_
 
+# Collapse identical static meshes into EXT_mesh_gpu_instancing
+facet instance forest.glb -o forest_instanced.glb --min-instances 3
+
 # Simplify mesh triangles and optimize vertex cache (meshoptimizer)
 facet simplify fighter.glb -o fighter_lod1.glb --ratio 0.5 --error 0.01
+
+# Optimize vertex cache, overdraw, and vertex fetch locality without decimating
+facet reorder fighter.glb -o fighter_reordered.glb --overdraw-threshold 1.05
+
+# Generate convex hull, simplified trimesh, or AABB colliders
+facet collider prop.glb -o prop_col.glb --mode convex --max-verts 64
 
 # One-command LOD generation (_lod1, _lod2, ...) with optional texture caps & compression
 facet lod fighter.glb -o dist_lods/ --tiers 0.5@1024,0.2@512 --join --preserve-prefix Variant_ --format webp --lossless-data
@@ -71,11 +107,27 @@ facet quantize ship.glb -o ship_quant.glb
 # Quantize + compress vertex/index buffers (EXT_meshopt_compression)
 facet compress ship.glb -o ship_comp.glb
 
+# Merge duplicate vertices into indexed geometry
+facet weld model.glb -o welded.glb
+
 # Precompute VEC4 TANGENT attributes on normal-mapped meshes
 facet tangents ship.glb -o ship_tan.glb
 
 # Clean up animation clips (drop, rename, strip channel, resample redundant keyframes)
 facet anim ship.glb -o ship_clean.glb --strip-channel crew_idle:Canopy_Pivot --resample
+
+# Scene transforms: bake negative scales, flatten empty wrappers, unit scaling, axis/pivot adjustments, rename nodes
+facet scene raw.gltf -o fixed.glb --bake-negative-scale --flatten-empty --cm-to-m --pivot bottom-center
+
+# Normalize scene bounds (center, ground y=0, uniform scale)
+facet normalize model.glb -o normalized.glb --ground --scale-to 2.0
+
+# Clamp/renormalize bone weights, prune unused joints, and repair inverse bind matrices
+facet skin character.glb -o character_skinned.glb --max-influences 4 --weight-threshold 1e-4
+
+# List or batch-patch material factors and extensions
+facet mat ship.glb --list
+facet mat ship.glb -o ship_matte.glb --match "*Hull*" --roughness 0.8 --strip-default-extensions
 
 # Prune unreferenced resources and compact buffer gaps
 facet prune model.glb -o pruned.glb
@@ -83,22 +135,38 @@ facet prune model.glb -o pruned.glb
 # Deduplicate identical images, textures, materials, and accessors
 facet dedup model.glb -o deduped.glb
 
-# Normalize scene bounds (center, ground y=0, uniform scale)
-facet normalize model.glb -o normalized.glb --ground --scale-to 2.0
+# One-command optimize preset (single file or parallel directory batch)
+facet optimize model.glb -o optimized.glb --max-size 1024 --format webp --lossless-data --compress
+facet optimize raw_assets/ -o dist_assets/ --max-size 1024 --jobs 8
+```
 
-# Fast SIMD resize and/or re-encode textures (WebP --lossless-data or native BasisU KTX2)
+### Textures, Atlasing, Raster QA & Godot Pipeline
+
+```sh
+# Fast SIMD resize and/or re-encode glTF/GLB textures (WebP --lossless-data or native BasisU KTX2)
 facet resize model.glb -o resized.glb --max-size 2048 --orm-max-size 1024 --format webp --quality 85 --lossless-data
 facet resize model.glb -o model_ktx2.glb --format ktx2 --ktx2-mode auto
+
+# Bin-pack opaque materials into texture atlases and remap UVs
+facet atlas prop.glb -o prop_atlased.glb --max-size 2048 --padding 4 --format webp
+
+# Resize, renormalize normals, flip normal-Y, derive height-to-normal, or convert standalone textures
+facet tex textures/ -o dist_textures/ --max-size 1024 --format webp --lossless-data --jobs 8
 
 # Pack separate AO / Roughness / Metallic maps into one glTF ORM texture
 facet orm-pack --ao ao.png --roughness rough.png --metallic metal.png -o orm.png --size 1024
 
-# Merge duplicate vertices into indexed geometry
-facet weld model.glb -o welded.glb
+# Render TEXCOORD_0 wireframe/overlap PNG and UV/texel-density metrics
+facet uv-plot model.glb -o model_uv.png --size 1024 --all
 
-# One-command optimize preset (single file or parallel directory batch)
-facet optimize model.glb -o optimized.glb --max-size 1024 --format webp --lossless-data --compress
-facet optimize raw_assets/ -o dist_assets/ --max-size 1024 --jobs 8
+# Compare two renders (SSIM, FG-SSIM, PSNR, changed %, thermal heatmap)
+facet img-diff before.png after.png --heatmap diff.png --min-fg-ssim 0.98
+
+# Stitch raster images into a labeled grid montage (with optional paired --diff heatmap column)
+facet montage before.png after.png -o sheet.png --cols 2 --diff --min-ssim 0.95
+
+# Normalize Godot .import texture params against rules and prune orphaned .ctex/.md5 artifacts
+facet godot-imports project/assets --config godot_rules.json --prune-orphans --jobs 8
 ```
 
 ## Library Usage

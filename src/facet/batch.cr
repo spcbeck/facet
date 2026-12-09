@@ -1,6 +1,7 @@
 require "json"
 
 module Facet
+  # Multi-core directory discovery and batch inspect/check runner with optional incremental caching.
   module Batch
     SKIP_DIRS = FS::DEFAULT_SKIP_DIRS
 

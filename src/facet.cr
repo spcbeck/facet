@@ -56,22 +56,35 @@ require "./facet/godot_imports"
 require "./facet/report"
 require "./facet/watch"
 
+# Fast, native glTF 2.0 / GLB library and 3D asset pipeline toolkit.
+#
+# ```
+# require "facet"
+#
+# doc = Facet.load("model.glb")
+# report = Facet::Inspector.inspect(doc)
+# puts "Triangles: #{report.triangles}, Draw calls: #{report.draw_calls}"
+# ```
 module Facet
   VERSION = "0.3.2"
 
+  # Loads a `.gltf` or `.glb` asset from *path* into a `Document`.
   def self.load(path : String, strict : Bool = true) : Document
     Document.load(path, strict: strict)
   end
 
+  # Returns sorted absolute paths of external buffer and image URIs referenced by *path*.
   def self.external_dependencies(path : String) : Array(String)
     Document.external_dependencies(path)
   end
 
+  # Inspects geometry, materials, textures, animations, and estimated VRAM for *path*.
   def self.inspect(path : String, mesh_metrics : Bool = false) : Inspector::Report
     doc = Document.load(path, strict: true)
     Inspector.inspect(doc, mesh_metrics: mesh_metrics)
   end
 
+  # Renders a UV wireframe/overlap visualization PNG/WebP/JPEG and computes UV metrics.
   def self.uv_plot(
     input_path : String,
     output_path : String,
@@ -81,22 +94,27 @@ module Facet
     MeshAnalyzer.plot_uv(doc, output_path, options)
   end
 
+  # Validates a `.gltf` or `.glb` file against schema, binary, budget, and pipeline rules.
   def self.check(path : String, config : Checker::CheckConfig = Checker::CheckConfig.new) : Checker::CheckResult
     Checker.check(path, config)
   end
 
+  # Packs a `.gltf` file and its external resources into a self-contained `.glb`.
   def self.pack(input_path : String, output_path : String) : Packer::PackResult
     Packer.pack(input_path, output_path)
   end
 
+  # Unpacks a `.glb` file into `.gltf`, external `.bin`, and extracted image files.
   def self.unpack(input_path : String, output_path : String) : Packer::UnpackResult
     Packer.unpack(input_path, output_path)
   end
 
+  # Extracts embedded or data-URI images from an asset into *output_dir*.
   def self.extract(input_path : String, output_dir : String) : Packer::ExtractResult
     Packer.extract(input_path, output_dir)
   end
 
+  # Removes unreferenced resources and compacts buffer gaps, saving the result to *output_path*.
   def self.prune(input_path : String, output_path : String, strip_default_extensions : Bool = false) : Transforms::PruneReport
     doc = Document.load(input_path, strict: true)
     report = Transforms::Prune.apply(doc, strip_default_extensions: strip_default_extensions)
@@ -104,6 +122,7 @@ module Facet
     report
   end
 
+  # Lists or batch-updates PBR material properties and extensions on *input_path*.
   def self.mat(
     input_path : String,
     output_path : String? = nil,
@@ -117,6 +136,7 @@ module Facet
     report
   end
 
+  # Deduplicates identical images, samplers, textures, materials, and accessors.
   def self.dedup(input_path : String, output_path : String) : Transforms::DedupReport
     doc = Document.load(input_path, strict: true)
     report = Transforms::Dedup.apply(doc)
@@ -124,6 +144,7 @@ module Facet
     report
   end
 
+  # Centers, grounds, and/or scales scene world bounds and writes to *output_path*.
   def self.normalize(
     input_path : String,
     output_path : String,
@@ -135,6 +156,7 @@ module Facet
     report
   end
 
+  # Resizes and/or re-encodes raster textures inside an asset.
   def self.resize(
     input_path : String,
     output_path : String,
@@ -146,6 +168,7 @@ module Facet
     report
   end
 
+  # Packs AO, roughness, and metallic images into a single RGB ORM texture.
   def self.orm_pack(
     output_path : String,
     options : Transforms::OrmPackOptions = Transforms::OrmPackOptions.new,
@@ -153,6 +176,7 @@ module Facet
     Transforms::OrmPack.pack(output_path, options)
   end
 
+  # Splits a packed ORM texture into separate AO, roughness, and metallic image files.
   def self.orm_unpack(
     input_path : String,
     output_dir : String,
@@ -163,6 +187,7 @@ module Facet
     Transforms::OrmPack.unpack(input_path, output_dir, prefix: prefix, format: format, quality: quality)
   end
 
+  # Processes a standalone raster texture file (resize, format conversion, normal ops, swizzle).
   def self.tex(
     input_path : String,
     output_path : String,
@@ -172,6 +197,7 @@ module Facet
     Transforms::Tex.run_file(input_path, output_path, options, cache_dir: cache_dir)
   end
 
+  # Composes raster images into a labeled grid montage with optional `--diff` heatmaps.
   def self.montage(
     inputs : Array(String),
     output_path : String,
@@ -180,6 +206,7 @@ module Facet
     Transforms::Montage.build(inputs, output_path, options)
   end
 
+  # Compares two raster images using SSIM, foreground SSIM, PSNR, and pixel delta metrics.
   def self.img_diff(
     before_path : String,
     after_path : String,
@@ -188,6 +215,7 @@ module Facet
     ImgDiff.compare(before_path, after_path, options)
   end
 
+  # Normalizes Godot `.import` texture configurations and prunes orphaned `.godot/imported` artifacts.
   def self.godot_imports(
     paths : Array(String),
     options : GodotImports::GodotImportOptions = GodotImports::GodotImportOptions.new,
@@ -195,6 +223,7 @@ module Facet
     GodotImports.run(paths, options)
   end
 
+  # Welds duplicate vertices across primitives into indexed meshes.
   def self.weld(
     input_path : String,
     output_path : String,
@@ -206,6 +235,7 @@ module Facet
     report
   end
 
+  # Runs the full optimization preset (dedup, join, weld, simplify, resize, prune, quantize/compress).
   def self.optimize(
     input_path : String,
     output_path : String,
@@ -215,6 +245,7 @@ module Facet
     Transforms::Optimize.run(input_path, output_path, options, cache_dir: cache_dir)
   end
 
+  # Merges static (and optionally identically animated) meshes sharing materials to reduce draw calls.
   def self.join(
     input_path : String,
     output_path : String,
@@ -226,6 +257,7 @@ module Facet
     report
   end
 
+  # Bin-packs opaque materials into texture atlases and remaps mesh UVs.
   def self.atlas(
     input_path : String,
     output_path : String,
@@ -237,10 +269,12 @@ module Facet
     report
   end
 
+  # Compares geometry, draw calls, VRAM, bounds, and node/animation changes between two exports.
   def self.diff(before_path : String, after_path : String) : Diff::DiffReport
     Diff.compare(before_path, after_path)
   end
 
+  # Edits animation clips (drop, rename, strip channels, or resample redundant keyframes).
   def self.anim(
     input_path : String,
     output_path : String,
@@ -252,6 +286,7 @@ module Facet
     report
   end
 
+  # Generates MikkTSpace-style `VEC4` `TANGENT` attributes on mesh primitives.
   def self.tangents(
     input_path : String,
     output_path : String,
@@ -263,6 +298,7 @@ module Facet
     report
   end
 
+  # Simplifies mesh triangle counts via meshoptimizer while respecting topological error limits.
   def self.simplify(
     input_path : String,
     output_path : String,
@@ -274,6 +310,7 @@ module Facet
     report
   end
 
+  # Optimizes vertex cache, overdraw, and vertex fetch locality without changing geometry.
   def self.reorder(
     input_path : String,
     output_path : String,
@@ -285,6 +322,7 @@ module Facet
     report
   end
 
+  # Replaces embedded images in place without unpacking or re-encoding unrelated buffers.
   def self.replace_image(
     input_path : String,
     output_path : String,
@@ -296,6 +334,7 @@ module Facet
     report
   end
 
+  # Generates LOD tier files (`_lod1`, `_lod2`, ...) with optional texture caps and compression.
   def self.lod(
     input_path : String,
     options : Transforms::LodOptions = Transforms::LodOptions.new,
@@ -303,6 +342,7 @@ module Facet
     Transforms::Lod.generate(input_path, options)
   end
 
+  # Quantizes vertex attributes using `KHR_mesh_quantization`.
   def self.quantize(
     input_path : String,
     output_path : String,
@@ -314,6 +354,7 @@ module Facet
     report
   end
 
+  # Quantizes and encodes vertex/index buffers using `EXT_meshopt_compression`.
   def self.compress(
     input_path : String,
     output_path : String,
@@ -325,6 +366,7 @@ module Facet
     report
   end
 
+  # Generates a convex hull, simplified trimesh, or bounding-box collider for an asset.
   def self.collider(
     input_path : String,
     output_path : String,
@@ -336,6 +378,7 @@ module Facet
     report
   end
 
+  # Collapses identical static mesh nodes into `EXT_mesh_gpu_instancing`.
   def self.instance(
     input_path : String,
     output_path : String,
@@ -347,6 +390,7 @@ module Facet
     report
   end
 
+  # Sanitizes scene hierarchy (bake negative scales, flatten empty nodes, scale, pivot, rename).
   def self.scene(
     input_path : String,
     output_path : String,
@@ -358,6 +402,7 @@ module Facet
     report
   end
 
+  # Normalizes skeletal skinning (clamp weights, prune unused joints, validate/repair IBMs).
   def self.skin(
     input_path : String,
     output_path : String,
@@ -369,6 +414,7 @@ module Facet
     report
   end
 
+  # Scans directories/assets for duplicate embedded/external images and identical meshes.
   def self.audit_dups(
     paths : Array(String),
     min_bytes : Int64 = 1024_i64,
@@ -379,6 +425,7 @@ module Facet
     AuditDups.run(paths, min_bytes: min_bytes, images_only: images_only, external_dirs: external_dirs, jobs: jobs)
   end
 
+  # Generates a structured CI/CD report across assets (`md`, `html`, `sarif`, or `json`).
   def self.report(
     paths : Array(String),
     options : Report::ReportOptions = Report::ReportOptions.new,
@@ -386,6 +433,7 @@ module Facet
     Report.generate(paths, options)
   end
 
+  # Polls paths for modified assets and runs `check`, `optimize`, or `tex` automatically.
   def self.watch(
     paths : Array(String),
     options : Watch::WatchOptions = Watch::WatchOptions.new,

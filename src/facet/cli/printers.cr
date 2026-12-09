@@ -44,6 +44,7 @@ module Facet
           uv-plot <input> -o <out>     Render TEXCOORD_0 wireframe/overlap PNG and UV/texel-density metrics
           godot-imports <path...>      Normalize Godot .import texture params and prune orphan .ctex
           optimize <input> -o <output> Run preset (dedup -> join -> weld -> simplify -> resize -> prune)
+          completions <shell>          Generate shell completion scripts (bash, zsh, fish)
 
         Global Options:
           -v, --version                Print version

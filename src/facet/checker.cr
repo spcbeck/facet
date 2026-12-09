@@ -2,6 +2,7 @@ require "json"
 require "./checker/*"
 
 module Facet
+  # Schema, deep binary, budget, and pipeline assertion validator for glTF 2.0 / GLB assets.
   module Checker
     struct CheckConfig
       getter max_triangles : Int64?

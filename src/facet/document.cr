@@ -2,6 +2,7 @@ require "base64"
 require "uri"
 
 module Facet
+  # In-memory representation of a glTF 2.0 or GLB asset, owning parsed JSON schema and binary buffers.
   class Document
     property root : Schema::Root
     getter buffers : Array(Bytes?)
@@ -11,6 +12,7 @@ module Facet
     property file_size : Int64
     property json_byte_length : Int64
     property missing_resources : Array(String)
+    property unsafe_resources : Array({String, String})
 
     def initialize(
       @root : Schema::Root,
@@ -21,6 +23,7 @@ module Facet
       @file_size : Int64 = 0_i64,
       @json_byte_length : Int64 = 0_i64,
       @missing_resources : Array(String) = [] of String,
+      @unsafe_resources : Array({String, String}) = [] of {String, String},
     )
       @decoded_meshopt_views = Hash(Int32, Bytes).new
     end
@@ -89,7 +92,8 @@ module Facet
         format: @format,
         file_size: @file_size,
         json_byte_length: @json_byte_length,
-        missing_resources: @missing_resources.dup
+        missing_resources: @missing_resources.dup,
+        unsafe_resources: @unsafe_resources.dup
       )
     end
 
@@ -215,6 +219,7 @@ module Facet
       json_str = String.new(container.json_bytes)
       root = parse_root(json_str)
       missing = [] of String
+      unsafe = [] of {String, String}
 
       resolved_base = base_dir || (source_path ? File.dirname(source_path) : nil)
       buffers = resolve_buffers(
@@ -222,7 +227,8 @@ module Facet
         glb_bin: container.bin_bytes,
         base_dir: resolved_base,
         strict: strict,
-        missing: missing
+        missing: missing,
+        unsafe: unsafe
       )
 
       new(
@@ -233,7 +239,8 @@ module Facet
         format: :glb,
         file_size: bytes.size.to_i64,
         json_byte_length: container.json_bytes.size.to_i64,
-        missing_resources: missing
+        missing_resources: missing,
+        unsafe_resources: unsafe
       )
     end
 
@@ -245,13 +252,15 @@ module Facet
     ) : Document
       root = parse_root(json_str)
       missing = [] of String
+      unsafe = [] of {String, String}
       resolved_base = base_dir || (source_path ? File.dirname(source_path) : nil)
       buffers = resolve_buffers(
         root,
         glb_bin: nil,
         base_dir: resolved_base,
         strict: strict,
-        missing: missing
+        missing: missing,
+        unsafe: unsafe
       )
 
       new(
@@ -262,7 +271,8 @@ module Facet
         format: :gltf,
         file_size: json_str.bytesize.to_i64,
         json_byte_length: json_str.bytesize.to_i64,
-        missing_resources: missing
+        missing_resources: missing,
+        unsafe_resources: unsafe
       )
     end
 
@@ -390,7 +400,12 @@ module Facet
         end
 
         if base = @base_dir
-          file_path = resolve_uri_path(base, uri)
+          file_path = begin
+            resolve_uri_path(base, uri)
+          rescue ex : ValidationError
+            raise ex if strict
+            return
+          end
           if File.exists?(file_path) && !File.directory?(file_path)
             return File.read(file_path).to_slice
           elsif strict
@@ -498,6 +513,7 @@ module Facet
       base_dir : String?,
       strict : Bool,
       missing : Array(String),
+      unsafe : Array({String, String}) = [] of {String, String},
     ) : Array(Bytes?)
       schema_buffers = root.buffers
       return [] of Bytes? unless schema_buffers
@@ -508,12 +524,20 @@ module Facet
           if data_uri?(uri)
             result[idx] = decode_data_uri(uri).last
           elsif base_dir
-            file_path = resolve_uri_path(base_dir, uri)
-            if File.exists?(file_path) && !File.directory?(file_path)
-              result[idx] = File.read(file_path).to_slice
-            else
-              missing << "buffers[#{idx}] (#{uri})"
-              raise IOError.new("Missing external buffer file: #{file_path}") if strict
+            file_path = begin
+              resolve_uri_path(base_dir, uri)
+            rescue ex : ValidationError
+              raise ex if strict
+              unsafe << {"buffers[#{idx}].uri", ex.message || "Unsafe external buffer URI: #{uri}"}
+              nil
+            end
+            if file_path
+              if File.exists?(file_path) && !File.directory?(file_path)
+                result[idx] = File.read(file_path).to_slice
+              else
+                missing << "buffers[#{idx}] (#{uri})"
+                raise IOError.new("Missing external buffer file: #{file_path}") if strict
+              end
             end
           else
             missing << "buffers[#{idx}] (#{uri})"
@@ -540,8 +564,43 @@ module Facet
     end
 
     def self.resolve_uri_path(base_dir : String, uri : String) : String
-      decoded = URI.decode(uri)
-      File.join(base_dir, decoded)
+      if uri.includes?('\0')
+        raise ValidationError.new("External URI contains null byte: #{uri}")
+      end
+      if uri =~ /\A[a-zA-Z][a-zA-Z0-9+\-.]*:/
+        raise ValidationError.new("Unsupported external URI scheme: #{uri}")
+      end
+
+      decoded = begin
+        URI.decode(uri)
+      rescue ArgumentError
+        raise ValidationError.new("Invalid percent-encoding in external URI: #{uri}")
+      end
+
+      if decoded.strip.empty? || decoded.includes?('\0')
+        raise ValidationError.new("Invalid external URI: #{uri}")
+      end
+      if Path.new(decoded).absolute? || decoded.starts_with?('/') || decoded.starts_with?('\\')
+        raise ValidationError.new("External URI must be relative: #{uri}")
+      end
+
+      base_abs = File.expand_path(base_dir)
+      resolved = File.expand_path(decoded, base_abs)
+      base_prefix = base_abs.ends_with?(File::SEPARATOR) ? base_abs : "#{base_abs}#{File::SEPARATOR}"
+      unless resolved.starts_with?(base_prefix)
+        raise ValidationError.new("External URI escapes base directory: #{uri}")
+      end
+
+      if File.exists?(resolved) && File.exists?(base_abs)
+        real_base = File.realpath(base_abs)
+        real_prefix = real_base.ends_with?(File::SEPARATOR) ? real_base : "#{real_base}#{File::SEPARATOR}"
+        real_resolved = File.realpath(resolved)
+        unless real_resolved.starts_with?(real_prefix)
+          raise ValidationError.new("External URI resolves outside base directory via symlink: #{uri}")
+        end
+      end
+
+      resolved
     end
 
     private def resolve_uri_path(base_dir : String, uri : String) : String

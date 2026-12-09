@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to `facet` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- External URI path traversal protection in `Facet::Document.resolve_uri_path` and `Facet::Checker` (`UNSAFE_URI` diagnostics for escaping paths, URI schemes, percent-encoded traversal, absolute paths, null bytes, and external symlinks), plus `spec/uri_safety_spec.cr`.
+- GitHub Actions workflows (`.github/workflows/ci.yml` for formatting, Ameba lint, Linux/macOS native builds, standard and `-Dexecution_context` specs; `.github/workflows/release.yml` for tagged `v*` binary releases).
+- Documented all 37 CLI subcommands, `ext/basisu` build requirements, and shell completions in `README.md`.
+- Explicit `draco_primitives_skipped` reporting and CLI `stderr` warnings across geometry transforms (`weld`, `join`, `simplify`, `reorder`, `tangents`, `quantize`, `compress`).
+- Watch mode write-settling debouncing (`--debounce`), `Channel(Nil)` + `select`/`timeout` interruptible polling, and `SIGINT`/`SIGTERM` graceful shutdown (`facet watch`).
+- Auto-enabled BasisU SSE4.1 on `x86_64`/`amd64` (`ext/build_basisu.sh`) and parallel compilation in `ext/build_meshopt.sh`.
+- Expanded adversarial binary/FFI, sparse accessor, Draco, watch, `collider`, `instance`, and `orm-pack` specs (`spec/hardening_and_edge_cases_spec.cr`).
+- Shell completion generator command (`facet completions bash|zsh|fish`) with subcommand parity specs (`spec/completions_spec.cr`).
+- Shared CLI option-parsing helper (`Facet::CLI::CommandParser`) and Crystal API docstrings across public modules and `Facet` entrypoints (`crystal docs`).
+
+### Fixed
+- Hardened sparse accessor decoding and unnormalized `min`/`max` validation per glTF 2.0 §3.7.2.1 (`AccessorView#read_raw_component` and `Checker`).
+
+## [0.3.2] - 2026-12-08
+
+### Fixed
+- Preserved live Godot 4 `.md5` sidecars during orphan import pruning (`facet godot-imports --prune-orphans`).
+
+## [0.3.1] - 2026-12-08
+
+### Fixed
+- Cleaned unpacked extension references, preserved hierarchy when baking negative scales (`facet scene --bake-negative-scale`), overwrote LOD tangents during `facet lod`, and hardened Godot import normalization rules.
+
+## [0.3.0] - 2026-12-08
+
+### Changed
+- **Breaking (Crystal API)**: Renamed five public non-nullable `Bool` getters to idiomatic `?` query methods (`Facet::Transforms::MatEntry#double_sided?`, `Facet::ImgDiff::Report#resized?`, `Facet::ImgDiff::Report#passed?`, `Facet::Transforms::MontageOptions#diff_mode?`, and `Facet::Transforms::MontageReport#passed?`). JSON field names and CLI behavior remain unchanged.
+- Split `src/facet/checker.cr` and `src/facet/transforms/join.cr` into cohesive submodules (`checker/{structural,budgets,textures_and_uv,deep}.cr` and `transforms/join/{static,animated}.cr`).
+- Reused `Fiber::ExecutionContext::Parallel` worker pool across `Parallel.map` calls under `-Dexecution_context`.
+- Resolved all remaining Ameba performance, naming, and style issues (`0` failures across 106 files).
+
+## [0.2.0] - 2026-12-07
+
+### Changed
+- **Breaking**: Removed the `crimage` runtime Crystal shard dependency (now zero external Crystal shard dependencies; backed directly by vendored C/C++ libraries in `ext/`).
+- Reorganized internal and public module layout (`pipelines/`, `raster/`, `enums.cr`, `glob.cr`, `fs.cr`).
+
+## [0.1.0] - 2026-12-07
+
+### Added
+- Initial `facet` 0.1.0 glTF 2.0 / GLB library and multi-core asset pipeline CLI.

@@ -158,7 +158,7 @@ module Facet
         mesh.primitives.all? do |prim|
           next false unless prim.mode.nil? || prim.mode == 4
           next false if (targets = prim.targets) && !targets.empty?
-          next false if prim.extensions.try(&.has_key?("KHR_draco_mesh_compression"))
+          next false if Schema::Extensions.draco_primitive?(prim)
 
           pos_idx = prim.attributes["POSITION"]?
           next false unless pos_idx && pos_idx >= 0 && pos_idx < accessors.size

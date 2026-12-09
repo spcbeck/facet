@@ -1,12 +1,13 @@
 module Facet
   module Schema
     module Extensions
-      EXT_MESHOPT             = "EXT_meshopt_compression"
-      EXT_TEXTURE_WEBP        = "EXT_texture_webp"
-      KHR_TEXTURE_BASISU      = "KHR_texture_basisu"
-      EXT_MESH_GPU_INSTANCING = "EXT_mesh_gpu_instancing"
-      KHR_MESH_QUANTIZATION   = "KHR_mesh_quantization"
-      KHR_TEXTURE_TRANSFORM   = "KHR_texture_transform"
+      EXT_MESHOPT                = "EXT_meshopt_compression"
+      EXT_TEXTURE_WEBP           = "EXT_texture_webp"
+      KHR_TEXTURE_BASISU         = "KHR_texture_basisu"
+      EXT_MESH_GPU_INSTANCING    = "EXT_mesh_gpu_instancing"
+      KHR_MESH_QUANTIZATION      = "KHR_mesh_quantization"
+      KHR_TEXTURE_TRANSFORM      = "KHR_texture_transform"
+      KHR_DRACO_MESH_COMPRESSION = "KHR_draco_mesh_compression"
 
       TEXTURE_SOURCE_EXTENSIONS = {EXT_TEXTURE_WEBP, KHR_TEXTURE_BASISU}
 
@@ -163,6 +164,20 @@ module Facet
             end
           end
         end
+      end
+
+      def self.draco_primitive?(prim : Primitive) : Bool
+        prim.extensions.try(&.has_key?(KHR_DRACO_MESH_COMPRESSION)) == true
+      end
+
+      def self.count_draco_primitives(root : Root) : Int32
+        count = 0
+        (root.meshes || [] of Mesh).each do |mesh|
+          mesh.primitives.each do |prim|
+            count += 1 if draco_primitive?(prim)
+          end
+        end
+        count
       end
     end
   end

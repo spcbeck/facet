@@ -13,17 +13,36 @@ CXX="${CXX:-$(command -v clang++ || command -v c++ || echo g++)}"
 
 cd "$EXT_DIR"
 
-if [ "$FORCE" -eq 0 ] && [ -f libfacet_basisu.a ]; then
-  NEWER="$(find . "$SCRIPT_PATH" \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.inl' -o -name '*.inc' -o -name 'build_basisu.sh' \) -newer libfacet_basisu.a 2>/dev/null || true)"
-  if [ -z "$NEWER" ]; then
-    echo "Up to date: $EXT_DIR/libfacet_basisu.a"
-    exit 0
+ARCH="$(uname -m)"
+if [ -n "${FACET_BASISU_SSE:-}" ]; then
+  USE_SSE="$FACET_BASISU_SSE"
+else
+  case "$ARCH" in
+    x86_64|amd64) USE_SSE=1 ;;
+    *) USE_SSE=0 ;;
+  esac
+fi
+
+if [ "$USE_SSE" = "1" ]; then
+  SSE_FLAGS="-DBASISU_SUPPORT_SSE=1 -msse4.1"
+else
+  SSE_FLAGS="-DBASISU_SUPPORT_SSE=0"
+fi
+
+if [ "$FORCE" -eq 0 ] && [ -f libfacet_basisu.a ] && [ -f libbasisu.flags ]; then
+  PREV_FLAGS="$(cat libbasisu.flags)"
+  if [ "$PREV_FLAGS" = "$SSE_FLAGS" ]; then
+    NEWER="$(find . "$SCRIPT_PATH" \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.inl' -o -name '*.inc' -o -name 'build_basisu.sh' \) -newer libfacet_basisu.a 2>/dev/null || true)"
+    if [ -z "$NEWER" ]; then
+      echo "Up to date: $EXT_DIR/libfacet_basisu.a"
+      exit 0
+    fi
   fi
 fi
 
 rm -f ./*.o ./encoder/*.o ./transcoder/*.o ./zstd/*.o ./libfacet_basisu.a
 
-COMMON_DEFS="-DBASISU_SUPPORT_SSE=0 -DBASISU_SUPPORT_ASTCENC=0 -DBASISU_DISABLE_ANDROID_ASTC_DECOMP=1 -DBASISD_SUPPORT_KTX2_ZSTD=1"
+COMMON_DEFS="$SSE_FLAGS -DBASISU_SUPPORT_ASTCENC=0 -DBASISU_DISABLE_ANDROID_ASTC_DECOMP=1 -DBASISD_SUPPORT_KTX2_ZSTD=1"
 INC_FLAGS="-I$EXT_DIR -I$EXT_DIR/encoder -I$EXT_DIR/transcoder -I$EXT_DIR/zstd"
 CXXFLAGS="-O3 -std=c++17 -fPIC -fno-strict-aliasing -D_LARGEFILE64_SOURCE=1 -D_FILE_OFFSET_BITS=64 $COMMON_DEFS $INC_FLAGS"
 
@@ -77,4 +96,9 @@ done
 
 # shellcheck disable=SC2086
 ar rcs libfacet_basisu.a $OBJS
-echo "Built $EXT_DIR/libfacet_basisu.a"
+printf '%s\n' "$SSE_FLAGS" > libbasisu.flags
+if [ "$USE_SSE" = "1" ]; then
+  echo "Built $EXT_DIR/libfacet_basisu.a (with SSE4.1)"
+else
+  echo "Built $EXT_DIR/libfacet_basisu.a"
+fi

@@ -1,7 +1,6 @@
 module Facet
   module CLI
     private def self.run_optimize(args : Array(String), stdout : IO, stderr : IO) : Int32
-      output_path : String? = nil
       in_place = false
       config_path : String? = nil
       cache_dir : String? = nil
@@ -45,182 +44,154 @@ module Facet
       normalize_scale_to : Float64? = nil
       quantize = false
       compress = false
-      jobs = Parallel.default_jobs
-      json_mode = false
-      show_help = false
-      positional = [] of String
-      parse_err : String? = nil
 
-      parser = OptionParser.new do |opts|
-        opts.banner = "Usage: facet optimize <input...> (-o <output> | --in-place) [options]"
-        opts.on("-o PATH", "--output=PATH", "Output file or directory") { |v| output_path = v }
-        opts.on("--in-place", "Modify input file(s) in place") { in_place = true }
-        opts.on("--config PATH", "JSON pipeline manifest with per-glob rules") { |v| config_path = v }
-        opts.on("--no-dedup", "Skip deduplication step") { dedup = false; cli_set << "dedup" }
-        opts.on("--join", "Merge static meshes sharing materials before welding") { join = true; cli_set << "join" }
-        opts.on("--join-keep-nodes", "Keep empty source mesh nodes when joining") { join_keep_nodes = true; cli_set << "join_keep_nodes" }
-        opts.on("--keep-largest-name", "Name each merged node after the highest-triangle source node in its scene") { join_keep_largest_name = true; cli_set << "join_keep_largest_name" }
-        opts.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX from join (repeatable)") { |v| join_preserve_prefixes << v; cli_set << "preserve_prefixes" }
-        opts.on("--preserve-node NAME", "Protect named node subtree from join (repeatable)") { |v| join_preserve_nodes << v; cli_set << "preserve_nodes" }
-        opts.on("--preserve-glob GLOB", "Protect node subtrees whose name matches GLOB from join (repeatable)") { |v| join_preserve_globs << v; cli_set << "preserve_globs" }
-        opts.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
-          v.split(',').each { |item| s = item.strip; join_preserve_markers << s unless s.empty? }
-          cli_set << "preserve_markers"
-        end
-        opts.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from join") do |v|
-          v.split(',').each { |item| s = item.strip; join_preserve_materials << s unless s.empty? }
-          cli_set << "preserve_materials"
-        end
-        opts.on("--merge-identical-anims", "Also merge animated leaf meshes with identical animation tracks during join") do
-          join_merge_identical_anims = true
-          cli_set << "merge_identical_anims"
-        end
-        opts.on("--no-weld", "Skip vertex welding step") { weld = false; cli_set << "weld" }
-        opts.on("--simplify-ratio R", "Simplify triangle count by target ratio in (0, 1]") do |v|
-          val = v.to_f64?
-          if val && val > 0.0 && val <= 1.0
-            simplify_ratio = val
-            cli_set << "simplify_ratio"
-          else
-            parse_err = "Invalid --simplify-ratio value: #{v}"
-          end
-        end
-        opts.on("--simplify-error E", "Max relative simplification error (default: 0.01)") do |v|
-          val = v.to_f64?
-          if val && val >= 0.0
-            simplify_error = val
-            cli_set << "simplify_error"
-          else
-            parse_err = "Invalid --simplify-error value: #{v}"
-          end
-        end
-        opts.on("--lock-border", "Lock topological mesh borders during simplification") { simplify_lock_border = true; cli_set << "simplify_lock_border" }
-        opts.on("--tangents", "Generate VEC4 TANGENT attributes on normal-mapped primitives") { tangents = true; cli_set << "tangents" }
-        opts.on("--no-reorder", "Skip vertex-cache, overdraw, and vertex-fetch reordering") { reorder = false; cli_set << "reorder" }
-        opts.on("--anim-resample", "Resample redundant linear keyframes in animation clips") { anim_resample = true; cli_set << "anim_resample" }
-        opts.on("--anim-tolerance F", "Animation resampling tolerance (default: 1e-4)") do |v|
-          val = v.to_f64?
-          if val && val >= 0.0 && val.finite?
-            anim_tolerance = val
-            cli_set << "anim_tolerance"
-          else
-            parse_err ||= "Invalid --anim-tolerance value: #{v}"
-          end
-        end
-        opts.on("--no-prune", "Skip final prune step") { prune = false; cli_set << "prune" }
-        opts.on("--strip-default-extensions", "Strip default-valued KHR material extensions during prune") do
-          strip_default_extensions = true
-          cli_set << "strip_default_extensions"
-        end
-        opts.on("--weld-tolerance F", "Vertex weld tolerance (default: 1e-4)") do |v|
-          val = v.to_f64?
-          if val && val >= 0.0 && val.finite?
-            weld_tolerance = val
-            cli_set << "weld_tolerance"
-          else
-            parse_err = "Invalid --weld-tolerance value: #{v}"
-          end
-        end
-        opts.on("--max-size PX", "Cap texture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            max_size = val
-            cli_set << "max_texture_size"
-          else
-            parse_err = "Invalid --max-size value: #{v}"
-          end
-        end
-        opts.on("--format FMT", "Convert raster textures (png, jpeg, webp, ktx2)") { |v| format = v; cli_set << "format" }
-        opts.on("--quality Q", "JPEG quality 1..100 (default: 85)") do |v|
-          val = v.to_i32?
-          if val && val >= 1 && val <= 100
-            quality = val
-            cli_set << "quality"
-          else
-            parse_err = "Invalid --quality value: #{v}"
-          end
-        end
-        opts.on("--filter NAME", "Texture resize filter: lanczos, bilinear, bicubic, nearest") { |v| filter = v; cli_set << "filter" }
-        opts.on("--pow2", "Floor texture dimensions to power-of-two") { pow2 = true; cli_set << "pow2" }
-        opts.on("--lossless", "Encode WebP textures losslessly") { lossless = true; cli_set << "lossless" }
-        opts.on("--lossless-data", "Encode normal/ORM textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
-        opts.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
-        opts.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            color_max_size = val
-            cli_set << "color_max_size"
-          else
-            parse_err ||= "Invalid --color-max-size value: #{v}"
-          end
-        end
-        opts.on("--normal-max-size PX", "Cap normalTexture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            normal_max_size = val
-            cli_set << "normal_max_size"
-          else
-            parse_err ||= "Invalid --normal-max-size value: #{v}"
-          end
-        end
-        opts.on("--orm-max-size PX", "Cap occlusion/metallicRoughness texture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            orm_max_size = val
-            cli_set << "orm_max_size"
-          else
-            parse_err ||= "Invalid --orm-max-size value: #{v}"
-          end
-        end
-        opts.on("--emissive-max-size PX", "Cap emissiveTexture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            emissive_max_size = val
-            cli_set << "emissive_max_size"
-          else
-            parse_err ||= "Invalid --emissive-max-size value: #{v}"
-          end
-        end
-        opts.on("--normalize", "Center and normalize scene bounds") { normalize = true }
-        opts.on("--ground", "Ground scene minimum Y to 0.0 (implies --normalize)") { normalize_ground = true }
-        opts.on("--no-center", "Do not center X/Z during normalize") { normalize_center = false }
-        opts.on("--scale-to N", "Uniformly scale largest dimension to N (implies --normalize)") do |v|
-          val = v.to_f64?
-          if val && val > 0.0
-            normalize_scale_to = val
-          else
-            parse_err = "Invalid --scale-to value: #{v}"
-          end
-        end
-        opts.on("--quantize", "Apply KHR_mesh_quantization to geometry attributes") { quantize = true; cli_set << "quantize" }
-        opts.on("--compress", "Apply EXT_meshopt_compression (quantize + encode geometry)") { compress = true; cli_set << "compress" }
-        opts.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
-        opts.on("-j N", "--jobs=N", "Parallel worker count for directory batch mode (default: CPU count)") do |v|
-          val = v.to_i32?
-          if val && val >= 1
-            jobs = val
-          else
-            parse_err ||= "Invalid --jobs value: #{v}"
-          end
-        end
-        opts.on("--json", "Output JSON") { json_mode = true }
-        opts.on("-h", "--help", "Show help") { show_help = true }
-        opts.unknown_args { |rest| positional.concat(rest) }
-        opts.invalid_option { |flag| parse_err ||= "Unknown option for optimize: #{flag}" }
-        opts.missing_option { |flag| parse_err ||= "Missing argument for option: #{flag}" }
+      cmd = CommandParser.new("optimize", "Usage: facet optimize <input...> (-o <output> | --in-place) [options]")
+      cmd.add_output("Output file or directory")
+      cmd.parser.on("--in-place", "Modify input file(s) in place") { in_place = true }
+      cmd.parser.on("--config PATH", "JSON pipeline manifest with per-glob rules") { |v| config_path = v }
+      cmd.parser.on("--no-dedup", "Skip deduplication step") { dedup = false; cli_set << "dedup" }
+      cmd.parser.on("--join", "Merge static meshes sharing materials before welding") { join = true; cli_set << "join" }
+      cmd.parser.on("--join-keep-nodes", "Keep empty source mesh nodes when joining") { join_keep_nodes = true; cli_set << "join_keep_nodes" }
+      cmd.parser.on("--keep-largest-name", "Name each merged node after the highest-triangle source node in its scene") { join_keep_largest_name = true; cli_set << "join_keep_largest_name" }
+      cmd.parser.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX from join (repeatable)") { |v| join_preserve_prefixes << v; cli_set << "preserve_prefixes" }
+      cmd.parser.on("--preserve-node NAME", "Protect named node subtree from join (repeatable)") { |v| join_preserve_nodes << v; cli_set << "preserve_nodes" }
+      cmd.parser.on("--preserve-glob GLOB", "Protect node subtrees whose name matches GLOB from join (repeatable)") { |v| join_preserve_globs << v; cli_set << "preserve_globs" }
+      cmd.parser.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
+        v.split(',').each { |item| s = item.strip; join_preserve_markers << s unless s.empty? }
+        cli_set << "preserve_markers"
       end
-      parser.parse(args)
-
-      if show_help
-        stdout.puts parser
-        return 0
+      cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from join") do |v|
+        v.split(',').each { |item| s = item.strip; join_preserve_materials << s unless s.empty? }
+        cli_set << "preserve_materials"
       end
-      if err = parse_err
-        stderr.puts err
-        return 2
+      cmd.parser.on("--merge-identical-anims", "Also merge animated leaf meshes with identical animation tracks during join") do
+        join_merge_identical_anims = true
+        cli_set << "merge_identical_anims"
+      end
+      cmd.parser.on("--no-weld", "Skip vertex welding step") { weld = false; cli_set << "weld" }
+      cmd.parser.on("--simplify-ratio R", "Simplify triangle count by target ratio in (0, 1]") do |v|
+        val = v.to_f64?
+        if val && val > 0.0 && val <= 1.0
+          simplify_ratio = val
+          cli_set << "simplify_ratio"
+        else
+          cmd.fail("Invalid --simplify-ratio value: #{v}")
+        end
+      end
+      cmd.parser.on("--simplify-error E", "Max relative simplification error (default: 0.01)") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0
+          simplify_error = val
+          cli_set << "simplify_error"
+        else
+          cmd.fail("Invalid --simplify-error value: #{v}")
+        end
+      end
+      cmd.parser.on("--lock-border", "Lock topological mesh borders during simplification") { simplify_lock_border = true; cli_set << "simplify_lock_border" }
+      cmd.parser.on("--tangents", "Generate VEC4 TANGENT attributes on normal-mapped primitives") { tangents = true; cli_set << "tangents" }
+      cmd.parser.on("--no-reorder", "Skip vertex-cache, overdraw, and vertex-fetch reordering") { reorder = false; cli_set << "reorder" }
+      cmd.parser.on("--anim-resample", "Resample redundant linear keyframes in animation clips") { anim_resample = true; cli_set << "anim_resample" }
+      cmd.parser.on("--anim-tolerance F", "Animation resampling tolerance (default: 1e-4)") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0 && val.finite?
+          anim_tolerance = val
+          cli_set << "anim_tolerance"
+        else
+          cmd.fail("Invalid --anim-tolerance value: #{v}")
+        end
+      end
+      cmd.parser.on("--no-prune", "Skip final prune step") { prune = false; cli_set << "prune" }
+      cmd.parser.on("--strip-default-extensions", "Strip default-valued KHR material extensions during prune") do
+        strip_default_extensions = true
+        cli_set << "strip_default_extensions"
+      end
+      cmd.parser.on("--weld-tolerance F", "Vertex weld tolerance (default: 1e-4)") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0 && val.finite?
+          weld_tolerance = val
+          cli_set << "weld_tolerance"
+        else
+          cmd.fail("Invalid --weld-tolerance value: #{v}")
+        end
+      end
+      cmd.parser.on("--max-size PX", "Cap texture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          max_size = val
+          cli_set << "max_texture_size"
+        else
+          cmd.fail("Invalid --max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--format FMT", "Convert raster textures (png, jpeg, webp, ktx2)") { |v| format = v; cli_set << "format" }
+      cmd.parser.on("--quality Q", "JPEG quality 1..100 (default: 85)") do |v|
+        val = v.to_i32?
+        if val && val >= 1 && val <= 100
+          quality = val
+          cli_set << "quality"
+        else
+          cmd.fail("Invalid --quality value: #{v}")
+        end
+      end
+      cmd.parser.on("--filter NAME", "Texture resize filter: lanczos, bilinear, bicubic, nearest") { |v| filter = v; cli_set << "filter" }
+      cmd.parser.on("--pow2", "Floor texture dimensions to power-of-two") { pow2 = true; cli_set << "pow2" }
+      cmd.parser.on("--lossless", "Encode WebP textures losslessly") { lossless = true; cli_set << "lossless" }
+      cmd.parser.on("--lossless-data", "Encode normal/ORM textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
+      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
+      cmd.parser.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          color_max_size = val
+          cli_set << "color_max_size"
+        else
+          cmd.fail("Invalid --color-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--normal-max-size PX", "Cap normalTexture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          normal_max_size = val
+          cli_set << "normal_max_size"
+        else
+          cmd.fail("Invalid --normal-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--orm-max-size PX", "Cap occlusion/metallicRoughness texture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          orm_max_size = val
+          cli_set << "orm_max_size"
+        else
+          cmd.fail("Invalid --orm-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--emissive-max-size PX", "Cap emissiveTexture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          emissive_max_size = val
+          cli_set << "emissive_max_size"
+        else
+          cmd.fail("Invalid --emissive-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--normalize", "Center and normalize scene bounds") { normalize = true }
+      cmd.parser.on("--ground", "Ground scene minimum Y to 0.0 (implies --normalize)") { normalize_ground = true }
+      cmd.parser.on("--no-center", "Do not center X/Z during normalize") { normalize_center = false }
+      cmd.parser.on("--scale-to N", "Uniformly scale largest dimension to N (implies --normalize)") do |v|
+        val = v.to_f64?
+        (val && val > 0.0) ? (normalize_scale_to = val) : cmd.fail("Invalid --scale-to value: #{v}")
+      end
+      cmd.parser.on("--quantize", "Apply KHR_mesh_quantization to geometry attributes") { quantize = true; cli_set << "quantize" }
+      cmd.parser.on("--compress", "Apply EXT_meshopt_compression (quantize + encode geometry)") { compress = true; cli_set << "compress" }
+      cmd.parser.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
+      cmd.add_jobs("Parallel worker count for directory batch mode (default: CPU count)")
+      cmd.add_json
+      if code = cmd.parse(args, stdout, stderr)
+        return code
       end
 
-      dest = output_path
+      dest = cmd.output_path
+      positional = cmd.positional
       if positional.empty? || (!in_place && (dest.nil? || dest.empty?)) || (in_place && !dest.nil?)
         stderr.puts "Usage: facet optimize <input...> (-o <output> | --in-place) [options]"
         return 2
@@ -279,7 +250,7 @@ module Facet
         end
         resolved_opts = pipe_cfg ? PipelineConfig.resolve_optimize(src, pipe_cfg, opts, cli_set) : opts
         report = Facet.optimize(src, out_file, resolved_opts, cache_dir: cache_dir)
-        if json_mode
+        if cmd.json_mode?
           stdout.puts report.to_json
         else
           stdout.puts "Optimized #{report.input} -> #{report.output}"
@@ -298,10 +269,10 @@ module Facet
           options: opts,
           config_resolver: resolver,
           exclude_filter: ex_filter,
-          jobs: jobs,
+          jobs: cmd.jobs,
           cache_dir: cache_dir
         )
-        if json_mode
+        if cmd.json_mode?
           stdout.puts batch.to_json
         else
           dest_label = in_place ? "(in-place)" : dest
@@ -311,7 +282,7 @@ module Facet
       end
       0
     rescue ex : Facet::Error
-      emit_error(ex.message || "Optimize failed", json_mode == true, stdout, stderr)
+      emit_error(ex.message || "Optimize failed", cmd.try(&.json_mode?) == true, stdout, stderr)
       1
     end
 
@@ -343,122 +314,98 @@ module Facet
       tangents = false
       quantize = false
       compress = false
-      jobs = Parallel.default_jobs
-      json_mode = false
-      show_help = false
-      positional = [] of String
-      parse_err : String? = nil
 
-      parser = OptionParser.new do |opts|
-        opts.banner = "Usage: facet lod <input...> [options]"
-        opts.on("-o DIR", "--output-dir=DIR", "Output directory for _lodN files (default: same directory as input)") { |v| output_dir = v }
-        opts.on("--config PATH", "JSON pipeline manifest with per-glob rules (files without lod_tiers are skipped)") { |v| config_path = v }
-        opts.on("--tiers SPEC", "Comma-separated RATIO or RATIO@MAX_TEX tiers (default: 0.5,0.25)") { |v| tiers_spec = v; cli_set << "tiers" }
-        opts.on("--error E", "Max relative simplification error (default: 0.01)") do |v|
-          val = v.to_f64?
-          if val && val >= 0.0
-            error = val
-            cli_set << "error"
-          else
-            parse_err ||= "Invalid --error value: #{v}"
-          end
+      cmd = CommandParser.new("lod", "Usage: facet lod <input...> [options]")
+      cmd.parser.on("-o DIR", "--output-dir=DIR", "Output directory for _lodN files (default: same directory as input)") { |v| output_dir = v }
+      cmd.parser.on("--config PATH", "JSON pipeline manifest with per-glob rules (files without lod_tiers are skipped)") { |v| config_path = v }
+      cmd.parser.on("--tiers SPEC", "Comma-separated RATIO or RATIO@MAX_TEX tiers (default: 0.5,0.25)") { |v| tiers_spec = v; cli_set << "tiers" }
+      cmd.parser.on("--error E", "Max relative simplification error (default: 0.01)") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0
+          error = val
+          cli_set << "error"
+        else
+          cmd.fail("Invalid --error value: #{v}")
         end
-        opts.on("--lock-border", "Lock topological mesh borders during simplification") { lock_border = true; cli_set << "lock_border" }
-        opts.on("--no-weld", "Do not weld positions before simplifying") { weld = false; cli_set << "weld" }
-        opts.on("--join", "Merge static meshes sharing materials per tier") { join = true; cli_set << "join" }
-        opts.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX during --join (repeatable)") { |v| preserve_prefixes << v; cli_set << "preserve_prefixes" }
-        opts.on("--preserve-node NAME", "Protect named node subtree during --join (repeatable)") { |v| preserve_nodes << v; cli_set << "preserve_nodes" }
-        opts.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
-          v.split(',').each { |item| s = item.strip; preserve_markers << s unless s.empty? }
-          cli_set << "preserve_markers"
-        end
-        opts.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from join") do |v|
-          v.split(',').each { |item| s = item.strip; preserve_materials << s unless s.empty? }
-          cli_set << "preserve_materials"
-        end
-        opts.on("--merge-identical-anims", "Also merge animated leaf meshes with identical animation tracks during --join") do
-          merge_identical_anims = true
-          cli_set << "merge_identical_anims"
-        end
-        opts.on("--format FMT", "Convert raster textures (png, jpeg, webp, ktx2)") { |v| format = v; cli_set << "format" }
-        opts.on("--quality Q", "JPEG quality 1..100 (default: 85)") do |v|
-          val = v.to_i32?
-          if val && val >= 1 && val <= 100
-            quality = val
-            cli_set << "quality"
-          else
-            parse_err ||= "Invalid --quality value: #{v}"
-          end
-        end
-        opts.on("--filter NAME", "Texture resize filter: bilinear, lanczos, bicubic, nearest (default: bilinear)") { |v| filter = v; cli_set << "filter" }
-        opts.on("--pow2", "Floor texture dimensions to power-of-two") { pow2 = true; cli_set << "pow2" }
-        opts.on("--lossless", "Encode WebP textures losslessly") { lossless = true; cli_set << "lossless" }
-        opts.on("--lossless-data", "Encode normal/ORM textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
-        opts.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
-        opts.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            color_max_size = val
-            cli_set << "color_max_size"
-          else
-            parse_err ||= "Invalid --color-max-size value: #{v}"
-          end
-        end
-        opts.on("--normal-max-size PX", "Cap normalTexture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            normal_max_size = val
-            cli_set << "normal_max_size"
-          else
-            parse_err ||= "Invalid --normal-max-size value: #{v}"
-          end
-        end
-        opts.on("--orm-max-size PX", "Cap occlusion/metallicRoughness texture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            orm_max_size = val
-            cli_set << "orm_max_size"
-          else
-            parse_err ||= "Invalid --orm-max-size value: #{v}"
-          end
-        end
-        opts.on("--emissive-max-size PX", "Cap emissiveTexture dimensions at PX") do |v|
-          val = v.to_i32?
-          if val && val > 0
-            emissive_max_size = val
-            cli_set << "emissive_max_size"
-          else
-            parse_err ||= "Invalid --emissive-max-size value: #{v}"
-          end
-        end
-        opts.on("--tangents", "Regenerate VEC4 TANGENT attributes after simplification") { tangents = true; cli_set << "tangents" }
-        opts.on("--quantize", "Apply KHR_mesh_quantization to each generated LOD") { quantize = true; cli_set << "quantize" }
-        opts.on("--compress", "Apply EXT_meshopt_compression to each generated LOD") { compress = true; cli_set << "compress" }
-        opts.on("-j N", "--jobs=N", "Parallel worker count for batch mode (default: CPU count)") do |v|
-          val = v.to_i32?
-          if val && val >= 1
-            jobs = val
-          else
-            parse_err ||= "Invalid --jobs value: #{v}"
-          end
-        end
-        opts.on("--json", "Output JSON") { json_mode = true }
-        opts.on("-h", "--help", "Show help") { show_help = true }
-        opts.unknown_args { |rest| positional.concat(rest) }
-        opts.invalid_option { |flag| parse_err ||= "Unknown option for lod: #{flag}" }
-        opts.missing_option { |flag| parse_err ||= "Missing argument for option: #{flag}" }
       end
-      parser.parse(args)
-
-      if show_help
-        stdout.puts parser
-        return 0
+      cmd.parser.on("--lock-border", "Lock topological mesh borders during simplification") { lock_border = true; cli_set << "lock_border" }
+      cmd.parser.on("--no-weld", "Do not weld positions before simplifying") { weld = false; cli_set << "weld" }
+      cmd.parser.on("--join", "Merge static meshes sharing materials per tier") { join = true; cli_set << "join" }
+      cmd.parser.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX during --join (repeatable)") { |v| preserve_prefixes << v; cli_set << "preserve_prefixes" }
+      cmd.parser.on("--preserve-node NAME", "Protect named node subtree during --join (repeatable)") { |v| preserve_nodes << v; cli_set << "preserve_nodes" }
+      cmd.parser.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
+        v.split(',').each { |item| s = item.strip; preserve_markers << s unless s.empty? }
+        cli_set << "preserve_markers"
       end
-      if err = parse_err
-        stderr.puts err
-        return 2
+      cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from join") do |v|
+        v.split(',').each { |item| s = item.strip; preserve_materials << s unless s.empty? }
+        cli_set << "preserve_materials"
+      end
+      cmd.parser.on("--merge-identical-anims", "Also merge animated leaf meshes with identical animation tracks during --join") do
+        merge_identical_anims = true
+        cli_set << "merge_identical_anims"
+      end
+      cmd.parser.on("--format FMT", "Convert raster textures (png, jpeg, webp, ktx2)") { |v| format = v; cli_set << "format" }
+      cmd.parser.on("--quality Q", "JPEG quality 1..100 (default: 85)") do |v|
+        val = v.to_i32?
+        if val && val >= 1 && val <= 100
+          quality = val
+          cli_set << "quality"
+        else
+          cmd.fail("Invalid --quality value: #{v}")
+        end
+      end
+      cmd.parser.on("--filter NAME", "Texture resize filter: bilinear, lanczos, bicubic, nearest (default: bilinear)") { |v| filter = v; cli_set << "filter" }
+      cmd.parser.on("--pow2", "Floor texture dimensions to power-of-two") { pow2 = true; cli_set << "pow2" }
+      cmd.parser.on("--lossless", "Encode WebP textures losslessly") { lossless = true; cli_set << "lossless" }
+      cmd.parser.on("--lossless-data", "Encode normal/ORM textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
+      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
+      cmd.parser.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          color_max_size = val
+          cli_set << "color_max_size"
+        else
+          cmd.fail("Invalid --color-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--normal-max-size PX", "Cap normalTexture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          normal_max_size = val
+          cli_set << "normal_max_size"
+        else
+          cmd.fail("Invalid --normal-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--orm-max-size PX", "Cap occlusion/metallicRoughness texture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          orm_max_size = val
+          cli_set << "orm_max_size"
+        else
+          cmd.fail("Invalid --orm-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--emissive-max-size PX", "Cap emissiveTexture dimensions at PX") do |v|
+        val = v.to_i32?
+        if val && val > 0
+          emissive_max_size = val
+          cli_set << "emissive_max_size"
+        else
+          cmd.fail("Invalid --emissive-max-size value: #{v}")
+        end
+      end
+      cmd.parser.on("--tangents", "Regenerate VEC4 TANGENT attributes after simplification") { tangents = true; cli_set << "tangents" }
+      cmd.parser.on("--quantize", "Apply KHR_mesh_quantization to each generated LOD") { quantize = true; cli_set << "quantize" }
+      cmd.parser.on("--compress", "Apply EXT_meshopt_compression to each generated LOD") { compress = true; cli_set << "compress" }
+      cmd.add_jobs("Parallel worker count for batch mode (default: CPU count)")
+      cmd.add_json
+      if code = cmd.parse(args, stdout, stderr)
+        return code
       end
 
+      positional = cmd.positional
       if positional.empty?
         stderr.puts "Usage: facet lod <input...> [-o DIR] [--tiers 0.5,0.25] [--config PATH] [--json]"
         return 2
@@ -497,7 +444,7 @@ module Facet
       if positional.size == 1 && !File.directory?(positional[0])
         resolved = pipe_cfg ? PipelineConfig.resolve_lod(positional[0], pipe_cfg, opts, cli_set) : opts
         if resolved.nil?
-          if json_mode
+          if cmd.json_mode?
             stdout.puts Transforms::BatchLodReport.new(0, 1, 0, 0.0, [] of Transforms::LodReport).to_json
           else
             stdout.puts "Skipped #{positional[0]} (no lod_tiers rule matched in config)"
@@ -506,7 +453,7 @@ module Facet
         end
         report = Facet.lod(positional[0], resolved)
 
-        if json_mode
+        if cmd.json_mode?
           stdout.puts report.to_json
         else
           stdout.puts "Generated #{report.tiers.size} LOD tier(s) for #{report.input} (tris=#{report.input_triangles}, #{format_bytes(report.input_bytes)})"
@@ -528,9 +475,9 @@ module Facet
           options: opts,
           config_resolver: resolver,
           exclude_filter: ex_filter,
-          jobs: jobs
+          jobs: cmd.jobs
         )
-        if json_mode
+        if cmd.json_mode?
           stdout.puts batch.to_json
         else
           stdout.puts "Generated #{batch.outputs_generated} LOD file(s) across #{batch.total_files} asset(s) (skipped #{batch.skipped_files}) in #{batch.duration_ms} ms"
@@ -538,7 +485,7 @@ module Facet
       end
       0
     rescue ex : Facet::Error
-      emit_error(ex.message || "LOD generation failed", json_mode == true, stdout, stderr)
+      emit_error(ex.message || "LOD generation failed", cmd.try(&.json_mode?) == true, stdout, stderr)
       1
     end
   end

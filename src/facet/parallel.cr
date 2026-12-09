@@ -1,4 +1,5 @@
 module Facet
+  # Parallel task mapper that reuses a `Fiber::ExecutionContext::Parallel` worker pool under `-Dexecution_context`.
   module Parallel
     MAX_DEFAULT_JOBS = 12
     @@active_pool = Atomic(Int32).new(0)

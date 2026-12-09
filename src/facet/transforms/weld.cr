@@ -19,6 +19,7 @@ module Facet
       getter vertices_removed : Int64
       getter bytes_before : Int64
       getter bytes_after : Int64
+      getter draco_primitives_skipped : Int32
 
       def initialize(
         @primitives_processed : Int32,
@@ -28,6 +29,7 @@ module Facet
         @vertices_removed : Int64,
         @bytes_before : Int64,
         @bytes_after : Int64,
+        @draco_primitives_skipped : Int32 = 0,
       )
       end
     end
@@ -65,6 +67,7 @@ module Facet
 
         primitives_processed = 0
         primitives_welded = 0
+        draco_skipped = 0
         vertices_before = 0_i64
         vertices_after = 0_i64
         vertices_removed = 0_i64
@@ -72,9 +75,12 @@ module Facet
 
         meshes.each do |mesh|
           mesh.primitives.each do |prim|
-            # Skip primitives with morph targets or Draco compression
+            if Schema::Extensions.draco_primitive?(prim)
+              draco_skipped += 1
+              next
+            end
+            # Skip primitives with morph targets
             next if (targets = prim.targets) && !targets.empty?
-            next if prim.extensions.try(&.has_key?("KHR_draco_mesh_compression"))
 
             pos_idx = prim.attributes["POSITION"]?
             next unless pos_idx
@@ -230,7 +236,8 @@ module Facet
           vertices_after: vertices_after,
           vertices_removed: vertices_removed,
           bytes_before: bytes_before,
-          bytes_after: bytes_after
+          bytes_after: bytes_after,
+          draco_primitives_skipped: draco_skipped
         )
       end
 

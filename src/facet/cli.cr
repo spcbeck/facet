@@ -1,5 +1,7 @@
 require "option_parser"
 require "json"
+require "./cli/options"
+require "./cli/completions"
 require "./cli/printers"
 require "./cli/commands/inspect_check"
 require "./cli/commands/io"
@@ -101,6 +103,8 @@ module Facet
         run_report(args[1..], stdout, stderr)
       when "watch"
         run_watch(args[1..], stdout, stderr)
+      when "completions"
+        run_completions(args[1..], stdout, stderr)
       else
         stderr.puts "Unknown command: '#{first}'"
         stderr.puts "Run 'facet --help' for usage."

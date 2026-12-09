@@ -7,6 +7,10 @@ module Facet
     end
 
     private def self.validate_missing_resources(doc : Document, issues : Array(Issue)) : Nil
+      doc.unsafe_resources.each do |(path, msg)|
+        issues << Issue.new("error", "UNSAFE_URI", path, msg)
+      end
+
       doc.missing_resources.each do |res|
         issues << Issue.new("error", "MISSING_RESOURCE", res, "Referenced external resource could not be loaded: #{res}")
       end
@@ -17,9 +21,13 @@ module Facet
         if uri = img.uri
           next if Document.data_uri?(uri)
           if base
-            full = File.join(base, URI.decode(uri))
-            if !File.exists?(full) || File.directory?(full)
-              issues << Issue.new("error", "MISSING_RESOURCE", "images[#{idx}].uri", "Missing external image file: #{uri}")
+            begin
+              full = Document.resolve_uri_path(base, uri)
+              if !File.exists?(full) || File.directory?(full)
+                issues << Issue.new("error", "MISSING_RESOURCE", "images[#{idx}].uri", "Missing external image file: #{uri}")
+              end
+            rescue ex : ValidationError
+              issues << Issue.new("error", "UNSAFE_URI", "images[#{idx}].uri", ex.message || "Unsafe external image URI: #{uri}")
             end
           else
             issues << Issue.new("error", "MISSING_RESOURCE", "images[#{idx}].uri", "Cannot resolve relative image URI without base directory: #{uri}")

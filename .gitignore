@@ -1,6 +1,7 @@
 /bin/
 /lib/
 /.shards/
+/docs/
 *.dwarf
 .DS_Store
 bench/.tools/
@@ -10,3 +11,4 @@ bench/results.json
 ext/**/*.o
 ext/**/*.a
 ext/imgproc/libwebp.ldflags
+ext/basisu/libbasisu.flags
