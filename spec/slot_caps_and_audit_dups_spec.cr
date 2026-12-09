@@ -175,3 +175,137 @@ describe "Per-slot texture caps and cross-repo duplicate audit" do
     end
   end
 end
+
+private def make_sparse_emissive_glb(size : Int32 = 16) : Bytes
+  bin = IO::Memory.new
+  [0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32].each do |v|
+    bin.write_bytes(v, IO::ByteFormat::LittleEndian)
+  end
+  norm_off = bin.size.to_i32
+  [0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32].each do |v|
+    bin.write_bytes(v, IO::ByteFormat::LittleEndian)
+  end
+  uv_off = bin.size.to_i32
+  [0.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32].each do |v|
+    bin.write_bytes(v, IO::ByteFormat::LittleEndian)
+  end
+
+  pix = Bytes.new(size * size * 4, 0_u8)
+  (size * size).times { |i| pix[i * 4 + 3] = 255_u8 }
+  # Sparse 1px warm-amber pinpoint at (1, 1)
+  dot_i = (1 * size + 1) * 4
+  pix[dot_i] = 216_u8
+  pix[dot_i + 1] = 160_u8
+  pix[dot_i + 2] = 64_u8
+  em_png = Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(pix, size, size))
+
+  o0 = bin.size.to_i32
+  bin.write(em_png)
+  buf = bin.to_slice
+
+  root = Facet::Schema::Root.new(
+    scene: 0,
+    scenes: [Facet::Schema::Scene.new(nodes: [0])],
+    nodes: [Facet::Schema::Node.new(name: "EmissiveMesh", mesh: 0)],
+    meshes: [
+      Facet::Schema::Mesh.new(
+        name: "Surface",
+        primitives: [
+          Facet::Schema::Primitive.new(
+            attributes: {"POSITION" => 0, "NORMAL" => 1, "TEXCOORD_0" => 2},
+            material: 0
+          ),
+        ]
+      ),
+    ],
+    materials: [
+      Facet::Schema::Material.new(
+        name: "SurfacePBR",
+        emissive_factor: [1.0, 1.0, 1.0],
+        emissive_texture: Facet::Schema::TextureInfo.new(index: 0)
+      ),
+    ],
+    textures: [Facet::Schema::Texture.new(source: 0)],
+    images: [Facet::Schema::Image.new(name: "surface_emissive", buffer_view: 3, mime_type: "image/png")],
+    accessors: [
+      Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0]),
+      Facet::Schema::Accessor.new(buffer_view: 1, component_type: 5126, count: 3, type: "VEC3"),
+      Facet::Schema::Accessor.new(buffer_view: 2, component_type: 5126, count: 3, type: "VEC2"),
+    ],
+    buffer_views: [
+      Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: norm_off),
+      Facet::Schema::BufferView.new(buffer: 0, byte_offset: norm_off, byte_length: uv_off - norm_off),
+      Facet::Schema::BufferView.new(buffer: 0, byte_offset: uv_off, byte_length: o0 - uv_off),
+      Facet::Schema::BufferView.new(buffer: 0, byte_offset: o0, byte_length: em_png.size),
+    ],
+    buffers: [Facet::Schema::Buffer.new(byte_length: buf.size)]
+  )
+
+  out_io = IO::Memory.new
+  Facet::GLB::Writer.write(out_io, root.to_json.to_slice, buf)
+  out_io.to_slice
+end
+
+describe "Linear peak-preserving emissive downsampling" do
+  it "keeps solid glowing blocks identical and pure black blocks zero" do
+    solid = Bytes.new(4 * 4 * 4)
+    black = Bytes.new(4 * 4 * 4)
+    16.times do |i|
+      p = i * 4
+      solid[p] = 216_u8
+      solid[p + 1] = 160_u8
+      solid[p + 2] = 64_u8
+      solid[p + 3] = 255_u8
+      black[p + 3] = 255_u8
+    end
+
+    out_solid = Facet::Transforms::Resize.downsample_emissive_rgba(
+      Facet::NativeImage::DecodedRGBA.new(solid, 4, 4), 1, 1
+    )
+    out_solid.pixels[0].should eq(216_u8)
+    out_solid.pixels[1].should eq(160_u8)
+    out_solid.pixels[2].should eq(64_u8)
+    out_solid.pixels[3].should eq(255_u8)
+
+    out_black = Facet::Transforms::Resize.downsample_emissive_rgba(
+      Facet::NativeImage::DecodedRGBA.new(black, 4, 4), 1, 1
+    )
+    out_black.pixels[0].should eq(0_u8)
+    out_black.pixels[1].should eq(0_u8)
+    out_black.pixels[2].should eq(0_u8)
+    out_black.pixels[3].should eq(255_u8)
+  end
+
+  it "preserves sparse 1px warm-amber pinpoint brightness and hue at 4x downscale" do
+    pix = Bytes.new(4 * 4 * 4, 0_u8)
+    16.times { |i| pix[i * 4 + 3] = 255_u8 }
+    dot_i = (1 * 4 + 2) * 4
+    pix[dot_i] = 216_u8
+    pix[dot_i + 1] = 160_u8
+    pix[dot_i + 2] = 64_u8
+
+    out = Facet::Transforms::Resize.downsample_emissive_rgba(
+      Facet::NativeImage::DecodedRGBA.new(pix, 4, 4), 1, 1
+    )
+    r, g, b = out.pixels[0], out.pixels[1], out.pixels[2]
+    r.should be >= 105_u8
+    (r > g && g > b && b > 0_u8).should be_true
+  end
+
+  it "preserves sparse emissive peaks through Resize.apply on GLB emissiveTexture" do
+    FacetFixtures.with_temp_dir do |dir|
+      src = File.join(dir, "emissive.glb")
+      dst = File.join(dir, "emissive_4x.glb")
+      File.write(src, make_sparse_emissive_glb(16))
+
+      Facet.resize(src, dst, Facet::Transforms::ResizeOptions.new(max_size: 4, filter: "bilinear"))
+      doc = Facet::Document.load(dst)
+      raw = doc.image_bytes(0).not_nil!
+      dec = Facet::NativeImage.decode_rgba(raw).not_nil!
+      dec.width.should eq(4)
+      dec.height.should eq(4)
+      max_r = (0...(dec.width * dec.height)).max_of { |i| dec.pixels[i * 4] }
+      max_r.should be >= 105_u8
+    end
+  end
+end

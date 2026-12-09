@@ -101,7 +101,8 @@ module Facet
         old_bytes : Int64,
         use_lossless : Bool,
         is_data_tex : Bool,
-        is_normal_tex : Bool
+        is_normal_tex : Bool,
+        is_emissive_tex : Bool
 
       def self.apply(doc : Document, options : ResizeOptions = ResizeOptions.new) : ResizeReport
         root = doc.root
@@ -158,6 +159,7 @@ module Facet
           roles = slot_roles[idx]?
           is_normal_tex = !roles.nil? && roles.includes?(:normal)
           is_data_tex = !roles.nil? && (roles.includes?(:normal) || roles.includes?(:orm))
+          is_emissive_tex = !roles.nil? && roles.includes?(:emissive) && !roles.includes?(:color) && !roles.includes?(:normal) && !roles.includes?(:orm)
           use_lossless = options.lossless? || (options.lossless_data? && is_data_tex)
 
           tasks << ImageTask.new(
@@ -173,7 +175,8 @@ module Facet
             old_bytes: info.byte_size,
             use_lossless: use_lossless,
             is_data_tex: is_data_tex,
-            is_normal_tex: is_normal_tex
+            is_normal_tex: is_normal_tex,
+            is_emissive_tex: is_emissive_tex
           )
         end
 
@@ -196,7 +199,8 @@ module Facet
             ktx2_mode: options.ktx2_mode,
             is_normal: task.is_normal_tex,
             renormalize_normals: options.renormalize_normals?,
-            ktx2_threads: ktx2_threads
+            ktx2_threads: ktx2_threads,
+            is_emissive: task.is_emissive_tex
           )
         end
 
@@ -335,6 +339,7 @@ module Facet
         is_normal : Bool = false,
         renormalize_normals : Bool = true,
         ktx2_threads : Int32 = 4,
+        is_emissive : Bool = false,
       ) : Bytes
         decoded = NativeImage.decode_rgba(raw)
         unless decoded
@@ -342,7 +347,13 @@ module Facet
           raise ParseError.new("Failed to decode #{old_mime} image#{hint}")
         end
         was_resized = (new_w != old_w || new_h != old_h)
-        resized = was_resized ? NativeImage.resize_rgba(decoded, new_w, new_h, filter) : decoded
+        resized = if !was_resized
+                    decoded
+                  elsif is_emissive && (new_w < old_w || new_h < old_h) && new_w <= old_w && new_h <= old_h
+                    downsample_emissive_rgba(decoded, new_w, new_h)
+                  else
+                    NativeImage.resize_rgba(decoded, new_w, new_h, filter)
+                  end
         if was_resized && is_normal && renormalize_normals
           renormalize_rgba_normals!(resized.pixels)
         end
@@ -363,6 +374,85 @@ module Facet
         else
           raise ValidationError.new("Unsupported encode MIME type: #{new_mime}")
         end
+      end
+
+      SRGB_TO_LINEAR_LUT = begin
+        lut = StaticArray(Float64, 256).new(0.0)
+        256.times do |i|
+          s = i.to_f64 / 255.0
+          lut[i] = s <= 0.04045 ? (s / 12.92) : (((s + 0.055) / 1.055) ** 2.4)
+        end
+        lut
+      end
+
+      private def self.linear_to_srgb_u8(v : Float64) : UInt8
+        return 0_u8 if v <= 0.0
+        c = v >= 1.0 ? 1.0 : v
+        s = c <= 0.0031308 ? (c * 12.92) : (1.055 * (c ** (1.0 / 2.4)) - 0.055)
+        (s * 255.0).round.clamp(0.0, 255.0).to_u8
+      end
+
+      # Downsample sparse emissive maps in linear light using sqrt(lin_mean * lin_max)
+      # so 1px glowing dots survive multi-tier LOD reduction without blowing out dense panels.
+      def self.downsample_emissive_rgba(
+        src : NativeImage::DecodedRGBA,
+        target_w : Int32,
+        target_h : Int32,
+      ) : NativeImage::DecodedRGBA
+        sw = src.width
+        sh = src.height
+        spix = src.pixels
+        out_pixels = Bytes.new(target_w.to_i64 * target_h.to_i64 * 4_i64)
+        lut = SRGB_TO_LINEAR_LUT
+
+        target_h.times do |dy|
+          y0 = (dy.to_i64 * sh // target_h).to_i32
+          y1 = {((dy + 1).to_i64 * sh // target_h).to_i32, y0 + 1}.max.clamp(1, sh)
+          target_w.times do |dx|
+            x0 = (dx.to_i64 * sw // target_w).to_i32
+            x1 = {((dx + 1).to_i64 * sw // target_w).to_i32, x0 + 1}.max.clamp(1, sw)
+
+            sum_r = 0.0
+            sum_g = 0.0
+            sum_b = 0.0
+            sum_a = 0.0
+            max_r = 0.0
+            max_g = 0.0
+            max_b = 0.0
+            count = 0
+
+            y = y0
+            while y < y1
+              row_off = y.to_i64 * sw
+              x = x0
+              while x < x1
+                p = (row_off + x) * 4
+                lr = lut[spix[p].to_i32]
+                lg = lut[spix[p + 1].to_i32]
+                lb = lut[spix[p + 2].to_i32]
+                sum_r += lr
+                sum_g += lg
+                sum_b += lb
+                sum_a += spix[p + 3].to_f64
+                max_r = lr if lr > max_r
+                max_g = lg if lg > max_g
+                max_b = lb if lb > max_b
+                count += 1
+                x += 1
+              end
+              y += 1
+            end
+
+            inv_n = 1.0 / count.to_f64
+            di = (dy.to_i64 * target_w + dx) * 4
+            out_pixels[di] = linear_to_srgb_u8(::Math.sqrt((sum_r * inv_n) * max_r))
+            out_pixels[di + 1] = linear_to_srgb_u8(::Math.sqrt((sum_g * inv_n) * max_g))
+            out_pixels[di + 2] = linear_to_srgb_u8(::Math.sqrt((sum_b * inv_n) * max_b))
+            out_pixels[di + 3] = (sum_a * inv_n).round.clamp(0.0, 255.0).to_u8
+          end
+        end
+
+        NativeImage::DecodedRGBA.new(out_pixels, target_w, target_h)
       end
 
       def self.renormalize_rgba_normals!(pixels : Bytes) : Nil
