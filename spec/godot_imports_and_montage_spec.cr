@@ -400,4 +400,54 @@ describe "facet godot-imports and facet montage" do
       File.exists?(dead_ctex).should be_false
     end
   end
+
+  it "emits 2d_ui detect_3d/fix_alpha_border, 3d_auto PBR suffix classification, normal_map_invert_y=false, and .tga support" do
+    FacetFixtures.with_temp_dir do |proj|
+      File.write(File.join(proj, "project.godot"), "config_version=5\n")
+      ui_dir = File.join(proj, "assets", "ui")
+      tex_dir = File.join(proj, "assets", "textures")
+      [ui_dir, tex_dir].each { |d| Dir.mkdir_p(d) }
+
+      btn_png = File.join(ui_dir, "button.png")
+      File.write(btn_png, FacetFixtures.make_png(64, 64))
+      File.write("#{btn_png}.import", sample_import_text(mode: 2, mips: true, limit: 0))
+
+      rough_png = File.join(tex_dir, "hull_roughness.png")
+      File.write(rough_png, FacetFixtures.make_png(2048, 2048))
+      File.write("#{rough_png}.import", sample_import_text(mode: 0, mips: false, limit: 0))
+
+      nrm_png = File.join(tex_dir, "hull_normal.png")
+      File.write(nrm_png, FacetFixtures.make_png(512, 512))
+      File.write("#{nrm_png}.import", sample_import_text(mode: 2, norm: 0, mips: true, limit: 0))
+
+      cfg = Facet::GodotImports::GodotImportConfigFile.new(
+        defaults: Facet::GodotImports::GodotImportRule.new(
+          kind: "3d_auto",
+          compress_mode: 2,
+          mipmaps: true,
+          max_size: 2048,
+          orm_max_size: 512
+        ),
+        rules: [
+          Facet::GodotImports::GodotImportRule.new(match: "**/assets/ui/**", kind: "2d_ui"),
+        ]
+      )
+      rep = Facet.godot_imports(
+        [File.join(proj, "assets")],
+        Facet::GodotImports::GodotImportOptions.new(project_root: proj, config: cfg, jobs: 2)
+      )
+      rep.modified_files.should eq(3)
+
+      ui_imp = File.read("#{btn_png}.import")
+      ui_imp.should contain("detect_3d/compress_to=0")
+      ui_imp.should contain("process/fix_alpha_border=true")
+
+      rough_imp = File.read("#{rough_png}.import")
+      rough_imp.should contain("process/size_limit=512")
+
+      nrm_imp = File.read("#{nrm_png}.import")
+      nrm_imp.should contain("compress/normal_map=1")
+      nrm_imp.should contain("process/normal_map_invert_y=false")
+    end
+  end
 end

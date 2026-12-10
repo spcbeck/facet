@@ -8,6 +8,7 @@ require "./cli/commands/io"
 require "./cli/commands/geometry"
 require "./cli/commands/scene_anim"
 require "./cli/commands/textures"
+require "./cli/commands/bake"
 require "./cli/commands/raster"
 require "./cli/commands/pipelines"
 require "./cli/commands/ci"
@@ -63,6 +64,8 @@ module Facet
         run_uv_plot(args[1..], stdout, stderr)
       when "orm-pack"
         run_orm_pack(args[1..], stdout, stderr)
+      when "bake"
+        run_bake(args[1..], stdout, stderr)
       when "weld"
         run_weld(args[1..], stdout, stderr)
       when "optimize"

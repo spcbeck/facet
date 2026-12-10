@@ -113,16 +113,72 @@ module Facet
         ->(file_path : String) { BudgetConfig.resolve_for(file_path, bc, base_cfg, cli_set) }
       end
 
-      chk_batch = Batch.check(paths, base_cfg, config_resolver: resolver, jobs: options.jobs, cache_dir: options.cache_dir)
-      insp_batch = Batch.inspect(paths, jobs: options.jobs)
+      insp_by_file = Hash(String, Inspector::Report).new
       dups_rep = options.include_dups? ? AuditDups.run(paths, images_only: false, jobs: options.jobs) : nil
 
-      insp_by_file = Hash(String, Inspector::Report).new
-      insp_batch.reports.each do |r|
-        if f = r.file
-          insp_by_file[f] = r
+      chk_results, total_files, passed_files, failed_files, total_errors, total_warnings, batch_passed =
+        if options.cache_dir.nil?
+          files = Batch.discover_assets(paths)
+          pairs = Parallel.map(files, jobs: options.jobs) do |file|
+            file_cfg = resolver ? resolver.call(file) : base_cfg
+            begin
+              doc = Document.load(file, strict: false)
+              res = Checker.check_document(doc, file, file_cfg)
+              insp = begin
+                Inspector.inspect(doc)
+              rescue Facet::Error
+                nil
+              end
+              {res, insp}
+            rescue ex : Facet::Error
+              res = Checker::CheckResult.new(
+                file: file,
+                passed: false,
+                error_count: 1,
+                warning_count: 0,
+                issues: [Checker::Issue.new("error", "LOAD_ERROR", "file", ex.message || "Failed to load asset")]
+              )
+              {res, nil}
+            end
+          end
+
+          res_list = Array(Checker::CheckResult).new(pairs.size)
+          p_files = 0
+          f_files = 0
+          t_err = 0
+          t_warn = 0
+          pairs.each do |(res, insp)|
+            res_list << res
+            if insp && (f = insp.file)
+              insp_by_file[f] = insp
+            end
+            if res.passed?
+              p_files += 1
+            else
+              f_files += 1
+            end
+            t_err += res.error_count
+            t_warn += res.warning_count
+          end
+          {res_list, files.size, p_files, f_files, t_err, t_warn, f_files == 0 && !files.empty?}
+        else
+          chk_batch = Batch.check(paths, base_cfg, config_resolver: resolver, jobs: options.jobs, cache_dir: options.cache_dir)
+          insp_batch = Batch.inspect(paths, jobs: options.jobs)
+          insp_batch.reports.each do |r|
+            if f = r.file
+              insp_by_file[f] = r
+            end
+          end
+          {
+            chk_batch.results,
+            chk_batch.total_files,
+            chk_batch.passed_files,
+            chk_batch.failed_files,
+            chk_batch.total_errors,
+            chk_batch.total_warnings,
+            chk_batch.passed?,
+          }
         end
-      end
 
       rows = [] of AssetRow
       total_file_bytes = 0_i64
@@ -130,7 +186,7 @@ module Facet
       total_triangles = 0_i64
       total_draw_calls = 0
 
-      chk_batch.results.each do |res|
+      chk_results.each do |res|
         insp = insp_by_file[res.file]?
         fsize = insp ? insp.file_size : (File.file?(res.file) ? File.size(res.file).to_i64 : 0_i64)
         vram = insp ? insp.byte_breakdown.total_estimated_vram_bytes : 0_i64
@@ -166,11 +222,11 @@ module Facet
 
       AssetReport.new(
         title: options.title,
-        total_files: chk_batch.total_files,
-        passed_files: chk_batch.passed_files,
-        failed_files: chk_batch.failed_files,
-        total_errors: chk_batch.total_errors,
-        total_warnings: chk_batch.total_warnings,
+        total_files: total_files,
+        passed_files: passed_files,
+        failed_files: failed_files,
+        total_errors: total_errors,
+        total_warnings: total_warnings,
         total_file_bytes: total_file_bytes,
         total_vram_bytes: total_vram_bytes,
         total_triangles: total_triangles,
@@ -178,7 +234,7 @@ module Facet
         duplicate_image_wasted_bytes: dups_rep ? dups_rep.duplicate_image_wasted_bytes : 0_i64,
         duplicate_mesh_wasted_bytes: dups_rep ? dups_rep.duplicate_mesh_wasted_bytes : 0_i64,
         duration_ms: duration_ms,
-        passed: chk_batch.passed?,
+        passed: batch_passed,
         assets: rows
       )
     end

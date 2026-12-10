@@ -279,17 +279,11 @@ module Facet
         mult = case unit
                when "b"
                  1.0
-               when "kb"
-                 1_000.0
-               when "mb"
-                 1_000_000.0
-               when "gb"
-                 1_000_000_000.0
-               when "kib"
+               when "kb", "kib"
                  1024.0
-               when "mib"
+               when "mb", "mib"
                  1024.0 * 1024.0
-               when "gib"
+               when "gb", "gib"
                  1024.0 * 1024.0 * 1024.0
                else
                  raise ArgumentError.new("Unsupported size unit: #{unit}")

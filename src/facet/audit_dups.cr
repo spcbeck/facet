@@ -155,15 +155,18 @@ module Facet
       ext_files = discover_external_images(external_dirs)
       t0 = Time.instant
 
+      px_cache = pixel_hash ? Hash(String, {String, String, String, Int32?, Int32?}).new : nil
+      px_mutex = pixel_hash ? Mutex.new : nil
+
       scans = Parallel.map(files, jobs: jobs) do |file|
-        scan_file(file, min_bytes: min_bytes, images_only: images_only, pixel_hash: pixel_hash)
+        scan_file(file, min_bytes: min_bytes, images_only: images_only, pixel_hash: pixel_hash, px_cache: px_cache, px_mutex: px_mutex)
       end
 
       ext_scans = if ext_files.empty?
                     [] of ScannedImage
                   else
                     ext_raw = Parallel.map(ext_files, jobs: jobs) do |img_path|
-                      scan_external_image(img_path, min_bytes: min_bytes, pixel_hash: pixel_hash)
+                      scan_external_image(img_path, min_bytes: min_bytes, pixel_hash: pixel_hash, px_cache: px_cache, px_mutex: px_mutex)
                     end
                     ext_raw.compact
                   end
@@ -298,20 +301,45 @@ module Facet
       out
     end
 
-    private def self.compute_image_hash(bytes : Bytes, pixel_hash : Bool) : {String, String, String, Int32?, Int32?}
-      if pixel_hash
-        if px = NativeImage.pixel_hash(bytes)
-          hex, w, h = px
-          return {"px:#{hex}", hex, "pixel", w, h}
-        end
-        raw_hex = Digest::SHA256.hexdigest(bytes)
-        return {"raw:#{raw_hex}", raw_hex, "byte_fallback", nil, nil}
-      end
+    private def self.compute_image_hash(
+      bytes : Bytes,
+      pixel_hash : Bool,
+      px_cache : Hash(String, {String, String, String, Int32?, Int32?})? = nil,
+      px_mutex : Mutex? = nil,
+    ) : {String, String, String, Int32?, Int32?}
       raw_hex = Digest::SHA256.hexdigest(bytes)
+      if pixel_hash
+        if cache = px_cache
+          if hit = px_mutex ? px_mutex.synchronize { cache[raw_hex]? } : cache[raw_hex]?
+            return hit
+          end
+        end
+        res = if px = NativeImage.pixel_hash(bytes)
+                hex, w, h = px
+                {"px:#{hex}", hex, "pixel", w, h}
+              else
+                {"raw:#{raw_hex}", raw_hex, "byte_fallback", nil, nil}
+              end
+        if cache = px_cache
+          if m = px_mutex
+            m.synchronize { cache[raw_hex] ||= res }
+          else
+            cache[raw_hex] ||= res
+          end
+        end
+        return res
+      end
       {"raw:#{raw_hex}", raw_hex, "byte", nil, nil}
     end
 
-    private def self.scan_file(file : String, min_bytes : Int64, images_only : Bool, pixel_hash : Bool) : FileScan
+    private def self.scan_file(
+      file : String,
+      min_bytes : Int64,
+      images_only : Bool,
+      pixel_hash : Bool,
+      px_cache : Hash(String, {String, String, String, Int32?, Int32?})? = nil,
+      px_mutex : Mutex? = nil,
+    ) : FileScan
       doc = Document.load(file, strict: false)
       root = doc.root
 
@@ -322,7 +350,7 @@ module Facet
         next unless bytes && bytes.size.to_i64 >= min_bytes
         fallback_mime = img.mime_type || img.uri.try { |u| ImageInfo.mime_for_extension(File.extname(u)) }
         info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
-        bucket_key, sha, mode, dec_w, dec_h = compute_image_hash(bytes, pixel_hash)
+        bucket_key, sha, mode, dec_w, dec_h = compute_image_hash(bytes, pixel_hash, px_cache, px_mutex)
         occ = ImageOccurrence.new(
           file: file,
           image_index: idx,
@@ -460,13 +488,19 @@ module Facet
       files.uniq.sort!
     end
 
-    private def self.scan_external_image(img_path : String, min_bytes : Int64, pixel_hash : Bool) : ScannedImage?
+    private def self.scan_external_image(
+      img_path : String,
+      min_bytes : Int64,
+      pixel_hash : Bool,
+      px_cache : Hash(String, {String, String, String, Int32?, Int32?})? = nil,
+      px_mutex : Mutex? = nil,
+    ) : ScannedImage?
       bytes = File.read(img_path).to_slice
       return if bytes.size.to_i64 < min_bytes
 
       fallback_mime = ImageInfo.mime_for_extension(File.extname(img_path))
       info = ImageInfo.inspect(bytes, fallback_mime: fallback_mime)
-      bucket_key, sha, mode, dec_w, dec_h = compute_image_hash(bytes, pixel_hash)
+      bucket_key, sha, mode, dec_w, dec_h = compute_image_hash(bytes, pixel_hash, px_cache, px_mutex)
       occ = ImageOccurrence.new(
         file: img_path,
         image_index: -1,

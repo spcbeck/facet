@@ -188,8 +188,9 @@ module Facet
             dx = (3.0 * (tr - tl) + 10.0 * (mr - ml) + 3.0 * (br - bl)) / 32.0
             dy = (3.0 * (bl - tl) + 10.0 * (bc - tc) + 3.0 * (br - tr)) / 32.0
 
+            # Image Y points down, while OpenGL normal Y points up.
             nx = -dx * strength
-            ny = -dy * strength
+            ny = dy * strength
             nz = 1.0
             inv_len = 1.0 / ::Math.sqrt(nx * nx + ny * ny + nz * nz)
 

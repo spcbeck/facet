@@ -12,6 +12,7 @@ module Facet
       getter default_metallic : UInt8
       getter format : String?
       getter quality : Int32
+      getter? webp_lossless : Bool
 
       def initialize(
         @ao_path : String? = nil,
@@ -23,6 +24,7 @@ module Facet
         @default_metallic : UInt8 = 0_u8,
         @format : String? = nil,
         @quality : Int32 = 85,
+        @webp_lossless : Bool = true,
       )
       end
     end
@@ -126,7 +128,7 @@ module Facet
         end
 
         packed = NativeImage::DecodedRGBA.new(out_pix, target_w, target_h)
-        encoded = encode_rgba(packed, target_fmt, options.quality, webp_lossless: false)
+        encoded = encode_rgba(packed, target_fmt, options.quality, webp_lossless: options.webp_lossless?)
 
         dir = File.dirname(output_path)
         Dir.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)

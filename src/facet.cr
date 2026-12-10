@@ -39,6 +39,7 @@ require "./facet/transforms/collider"
 require "./facet/transforms/instance"
 require "./facet/transforms/scene"
 require "./facet/transforms/skin"
+require "./facet/transforms/bake"
 require "./facet/raster/tex_ops"
 require "./facet/raster/tex"
 require "./facet/raster/img_diff"
@@ -68,7 +69,7 @@ require "./facet/watch"
 # puts "Triangles: #{report.triangles}, Draw calls: #{report.draw_calls}"
 # ```
 module Facet
-  VERSION = "0.5.1"
+  VERSION = "0.6.0"
 
   # Loads a `.gltf` or `.glb` asset from *path* into a `Document`.
   def self.load(path : String, strict : Bool = true) : Document
@@ -443,6 +444,15 @@ module Facet
     report = Transforms::Skin.apply(doc, options)
     Packer.save_document(doc, output_path)
     report
+  end
+
+  # Bakes single-mesh surface maps (AO, curvature, thickness, bent normal) and optional packed ORM textures.
+  def self.bake(
+    input_path : String,
+    output_path : String,
+    options : Transforms::BakeOptions = Transforms::BakeOptions.new,
+  ) : Transforms::BakeReport
+    Transforms::Bake.run(input_path, output_path, options)
   end
 
   # Scans directories/assets for duplicate embedded/external images and identical meshes.

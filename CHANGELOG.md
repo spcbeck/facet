@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+### Added
+* **Single-mesh UV surface baker (`Facet.bake` / `Facet::Transforms::Bake`, `facet bake`):** Implemented a CPU binned-SAH BVH raycaster, conservative UV triangle rasterizer, and wavefront UV margin bleed/dilation pipeline supporting self-AO (`ao`), curvature (`curvature`), inverted-normal thickness (`thickness`), and bent-normal (`bent_normal`) baking, optional ORM channel packing (`--pack-orm`), PNG/WebP (`EXT_texture_webp`) output, embedded/external export, shell completions, and specs.
+
+### Fixed
+* **Reporting, duplication audit & vertex welding (`Facet::Report`, `Facet::AuditDups`, `Facet::Checker`, `Facet::Transforms::Weld`, `Facet::Raster::OrmPack`, `Facet::GodotImports`):** Hardened unified inspection/check reporting, duplicate image detection, weld tolerances, ORM packing, and Godot import audit edge cases.
+
 ## [0.5.1] - 2026-12-09
 
 ### Fixed

@@ -7,8 +7,8 @@ describe Facet::Checker do
     Facet::Checker.parse_count("1.5m").should eq(1_500_000_i64)
 
     Facet::Checker.parse_bytes("1024").should eq(1024_i64)
-    Facet::Checker.parse_bytes("500KB").should eq(500_000_i64)
-    Facet::Checker.parse_bytes("5MB").should eq(5_000_000_i64)
+    Facet::Checker.parse_bytes("500KB").should eq(512_000_i64)
+    Facet::Checker.parse_bytes("5MB").should eq(5_242_880_i64)
     Facet::Checker.parse_bytes("2MiB").should eq(2_097_152_i64)
   end
 

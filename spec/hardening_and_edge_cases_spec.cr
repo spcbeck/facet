@@ -540,4 +540,24 @@ describe "Hardening, diagnostics, and thin-area coverage" do
     decoded_orm = Facet::NativeImage.decode_rgba(orm_bytes).not_nil!
     decoded_orm.pixels[0].should eq(255_u8)
   end
+
+  it "produces OpenGL Y+ normals in TexOps.height_to_normal and defaults OrmPackOptions#webp_lossless? to true" do
+    # Top half dark (0), bottom half bright (255) -> surface slopes upward toward bottom, so OpenGL Y+ normal has ny > 128
+    px = Bytes.new(4 * 4 * 4, 255_u8)
+    2.times do |y|
+      4.times do |x|
+        off = (y * 4 + x) * 4
+        px[off] = 0_u8
+        px[off + 1] = 0_u8
+        px[off + 2] = 0_u8
+        px[off + 3] = 255_u8
+      end
+    end
+    img = Facet::NativeImage::DecodedRGBA.new(px, 4, 4)
+    nrm = Facet::Transforms::TexOps.height_to_normal(img, strength: 2.0)
+    center_g = nrm.pixels[(1 * 4 + 1) * 4 + 1]
+    center_g.should be > 128_u8
+
+    Facet::Transforms::OrmPackOptions.new.webp_lossless?.should be_true
+  end
 end

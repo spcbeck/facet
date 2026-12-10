@@ -31,7 +31,7 @@ dependencies:
 
 ## CLI Usage
 
-Run `facet help <command>` or `facet <command> --help` for full flags on any of the 38 subcommands (`-v`/`--version`, `-h`/`--help`).
+Run `facet help <command>` or `facet <command> --help` for full flags on any of the 39 subcommands (`-v`/`--version`, `-h`/`--help`).
 
 ```sh
 # Generate shell completions
@@ -162,6 +162,10 @@ facet tex textures/ -o dist_textures/ --max-size 1024 --format webp --lossless-d
 
 # Pack separate AO / Roughness / Metallic maps into one glTF ORM texture
 facet orm-pack --ao ao.png --roughness rough.png --metallic metal.png -o orm.png --size 1024
+
+# Bake single-mesh surface maps (self-AO, curvature, thickness, bent normal) to disk or embedded ORM inside a GLB
+facet bake model.glb -o baked_maps/ --maps ao,curvature,thickness,bent_normal --size 1024 --samples 32 --bleed 8
+facet bake model.glb -o model_ao.glb --maps ao --pack-orm --format webp --lossless
 
 # Render TEXCOORD_0 wireframe/overlap PNG and UV/texel-density metrics
 facet uv-plot model.glb -o model_uv.png --size 1024 --all

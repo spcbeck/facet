@@ -98,7 +98,7 @@ module Facet
 
             kept_vertices = Array(Int32).new
             remap = Array(Int32).new(vertex_count, 0)
-            seen = Hash(String, Int32).new(initial_capacity: vertex_count)
+            seen = Hash(Bytes, Int32).new(initial_capacity: vertex_count)
             key_io = IO::Memory.new
 
             vertex_count.times do |v|
@@ -122,12 +122,12 @@ module Facet
                 end
               end
 
-              key = String.new(key_io.to_slice)
-              if existing = seen[key]?
+              slice = key_io.to_slice
+              if existing = seen[slice]?
                 remap[v] = existing
               else
                 new_id = kept_vertices.size
-                seen[key] = new_id
+                seen[slice.dup] = new_id
                 kept_vertices << v
                 remap[v] = new_id
               end

@@ -21,6 +21,7 @@ module Facet
           tex <input...> [options]     Resize, renormalize normals, or convert standalone image files
           replace-image <in> -o <out>  Swap embedded image(s) in place without unpacking
           orm-pack -o <output>         Pack AO/Roughness/Metallic maps into an ORM texture
+          bake <in> -o <out>           Bake single-mesh AO, curvature, thickness, and bent-normal maps
           weld <input> -o <output>     Merge duplicate vertices and rebuild indexed meshes
           join <input> -o <output>     Merge static meshes sharing materials into fewer draw calls
           atlas <input> -o <output>    Bin-pack opaque materials into texture atlases and remap UVs

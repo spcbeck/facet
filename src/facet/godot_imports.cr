@@ -114,8 +114,8 @@ module Facet
       size_limit : Int32
 
     SKIP_DIRS          = Set{".git", ".godot", ".geode-cache", "builds", ".cache", "node_modules", ".shards"}
-    DEFAULT_EXTENSIONS = [".png.import", ".webp.import", ".jpg.import", ".jpeg.import"]
-    ORM_REGEX          = /(?:^|_)orm(?:_|\.)/
+    DEFAULT_EXTENSIONS = [".png.import", ".webp.import", ".jpg.import", ".jpeg.import", ".tga.import"]
+    ORM_REGEX          = /(?:^|[_\-\.])(?:orm|arm|occlusion_roughness_metallic|occlusionroughnessmetallic|roughness|rough|rgh|metallic|metalness|metal|met|ambient_occlusion|ambientocclusion|mixed_ao|mixedao|occlusion|ao)(?:[_\-\.]|$)/
     ORPHAN_REF_REGEX   = /res:\/\/\.godot\/imported\/[^"\r\n,\]]+/
 
     def self.load_config(path : String) : GodotImportConfigFile
@@ -258,7 +258,13 @@ module Facet
                                    bn_lower.includes?("_nrm") ||
                                    bn_lower.includes?("-nrm") ||
                                    /(?:^|[_\-\/])nor(?:_gl|_dx|_|\.|$)/.matches?(bn_lower)
-                         is_norm ? "3d_normal" : "3d_color"
+                         if is_norm
+                           "3d_normal"
+                         elsif ORM_REGEX.matches?(bn_lower)
+                           "3d_orm"
+                         else
+                           "3d_color"
+                         end
                        else
                          raw_kind
                        end
@@ -289,6 +295,8 @@ module Facet
         targets["compress/normal_map"] = norm.to_s
         targets["mipmaps/generate"] = mips
         targets["process/size_limit"] = "0"
+        targets["detect_3d/compress_to"] = "0"
+        targets["process/fix_alpha_border"] = "true"
         size_limit = 0
       else
         is_norm = (kind == "3d_normal")
@@ -312,6 +320,7 @@ module Facet
         targets["compress/normal_map"] = norm.to_s
         targets["mipmaps/generate"] = mips
         targets["process/size_limit"] = size_limit.to_s
+        targets["process/normal_map_invert_y"] = "false" if is_norm
       end
 
       if extra = rule.extra_params
