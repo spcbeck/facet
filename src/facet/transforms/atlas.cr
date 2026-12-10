@@ -479,6 +479,8 @@ module Facet
         return false unless alpha == "OPAQUE"
         return false if mat.double_sided == true
 
+        textures = doc.root.textures || [] of Schema::Texture
+        images = doc.root.images || [] of Schema::Image
         has_tex = false
         check_slot = ->(slot : Schema::TextureInfo | Schema::NormalTextureInfo | Schema::OcclusionTextureInfo?) : Bool do
           return true unless s = slot
@@ -486,6 +488,21 @@ module Facet
           return false if (tc = s.tex_coord) && tc != 0
           if exts = s.extensions
             return false if exts.has_key?("KHR_texture_transform")
+          end
+          return false if s.index < 0 || s.index >= textures.size
+          tex = textures[s.index]
+          if tex_exts = tex.extensions
+            return false if tex_exts.has_key?("KHR_texture_basisu")
+          end
+          if img_idx = Schema::Extensions.texture_effective_source(tex)
+            return false if img_idx < 0 || img_idx >= images.size
+            img_obj = images[img_idx]
+            return false if img_obj.mime_type == "image/ktx2"
+            if uri = img_obj.uri
+              return false if File.extname(uri).downcase == ".ktx2"
+            end
+            raw = doc.image_bytes(img_idx, strict: false)
+            return false if raw.nil? || raw.empty? || NativeImage.decode_rgba(raw).nil?
           end
           true
         end
@@ -695,13 +712,7 @@ module Facet
         buf = Bytes.new(tw.to_i64 * th.to_i64 * 4_i64)
         (tw * th).times do |i|
           off = i * 4
-          ao_u8 = if o = occ
-                    o.pixels[off]
-                  elsif m = mr
-                    m.pixels[off]
-                  else
-                    255_u8
-                  end
+          ao_u8 = occ ? occ.pixels[off] : 255_u8
           r_base = mr ? mr.pixels[off + 1].to_f64 : 255.0
           m_base = mr ? mr.pixels[off + 2].to_f64 : 255.0
           buf[off] = ao_u8

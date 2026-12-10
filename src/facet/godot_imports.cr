@@ -116,7 +116,7 @@ module Facet
     SKIP_DIRS          = Set{".git", ".godot", ".geode-cache", "builds", ".cache", "node_modules", ".shards"}
     DEFAULT_EXTENSIONS = [".png.import", ".webp.import", ".jpg.import", ".jpeg.import"]
     ORM_REGEX          = /(?:^|_)orm(?:_|\.)/
-    ORPHAN_REF_REGEX   = /res:\/\/\.godot\/imported\/[^"\s,\]]+/
+    ORPHAN_REF_REGEX   = /res:\/\/\.godot\/imported\/[^"\r\n,\]]+/
 
     def self.load_config(path : String) : GodotImportConfigFile
       if !File.exists?(path) || File.directory?(path)
@@ -268,7 +268,7 @@ module Facet
       updated, changed = update_params_section(orig, targets)
 
       if changed && !dry_or_check
-        File.write(imp_path, updated)
+        FS.atomic_write(imp_path, updated.to_slice)
       end
 
       FileOutcome.new(effective_kind, changed, false, rel_no_slash, size_limit)

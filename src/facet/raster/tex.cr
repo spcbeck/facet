@@ -152,6 +152,7 @@ module Facet
         output_path : String,
         options : TexOptions = TexOptions.new,
         cache_dir : String? = nil,
+        ktx2_threads : Int32 = 4,
       ) : TexReport
         validate_options!(options)
         raise IOError.new("Input texture not found: #{input_path}") unless File.file?(input_path)
@@ -267,10 +268,11 @@ module Facet
           is_data: is_data,
           ktx2_mode: options.ktx2_mode,
           is_normal: is_normal,
-          renormalize_normals: options.renormalize_normals?
+          renormalize_normals: options.renormalize_normals?,
+          ktx2_threads: ktx2_threads
         )
 
-        File.write(dest_path, encoded)
+        FS.atomic_write(dest_path, encoded)
         if options.in_place? && File.expand_path(dest_path) != File.expand_path(input_path)
           File.delete?(input_path)
         end
@@ -352,9 +354,11 @@ module Facet
           Dir.mkdir_p(d) unless d == "." || Dir.exists?(d)
         end
 
+        worker_count = ::Math.max(1, ::Math.min(jobs, pairs.size))
+        inner_ktx2_threads = worker_count > 1 ? 1 : 4
         reports = Parallel.map(pairs, jobs: jobs) do |pair|
           file_opts = config_resolver ? config_resolver.call(pair[0]) : options
-          run_file(pair[0], pair[1], file_opts, cache_dir: cache_dir)
+          run_file(pair[0], pair[1], file_opts, cache_dir: cache_dir, ktx2_threads: inner_ktx2_threads)
         end
 
         in_total = 0_i64

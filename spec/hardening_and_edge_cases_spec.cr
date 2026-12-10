@@ -389,4 +389,155 @@ describe "Hardening, diagnostics, and thin-area coverage" do
       decoded.pixels[2].should eq(12_u8)
     end
   end
+
+  it "emits unnormalized bounds for normalized accessors after Weld and skips EXT_mesh_gpu_instancing in Quantize" do
+    # 3 vertices encoded as normalized UNSIGNED_SHORT POSITION
+    io = IO::Memory.new
+    [
+      0_u16, 0_u16, 0_u16,
+      65535_u16, 0_u16, 0_u16,
+      0_u16, 65535_u16, 0_u16,
+    ].each { |v| io.write_bytes(v, IO::ByteFormat::LittleEndian) }
+    pos_bytes = io.to_slice
+    idx_bytes = Bytes[0_u8, 1_u8, 2_u8]
+
+    norm_root = Facet::Schema::Root.new(
+      asset: Facet::Schema::Asset.new(version: "2.0"),
+      scene: 0,
+      scenes: [Facet::Schema::Scene.new(nodes: [0])],
+      nodes: [Facet::Schema::Node.new(name: "NormMesh", mesh: 0)],
+      meshes: [
+        Facet::Schema::Mesh.new(
+          primitives: [Facet::Schema::Primitive.new(attributes: {"POSITION" => 0}, indices: 1, mode: 4)]
+        ),
+      ],
+      accessors: [
+        Facet::Schema::Accessor.new(
+          buffer_view: 0,
+          component_type: Facet::AccessorView::UNSIGNED_SHORT,
+          normalized: true,
+          count: 3,
+          type: "VEC3",
+          min: [0.0, 0.0, 0.0],
+          max: [65535.0, 65535.0, 0.0]
+        ),
+        Facet::Schema::Accessor.new(
+          buffer_view: 1,
+          component_type: Facet::AccessorView::UNSIGNED_BYTE,
+          count: 3,
+          type: "SCALAR"
+        ),
+      ],
+      buffer_views: [
+        Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: pos_bytes.size),
+        Facet::Schema::BufferView.new(buffer: 1, byte_offset: 0, byte_length: idx_bytes.size),
+      ],
+      buffers: [
+        Facet::Schema::Buffer.new(byte_length: pos_bytes.size),
+        Facet::Schema::Buffer.new(byte_length: idx_bytes.size),
+      ]
+    )
+    norm_doc = Facet::Document.new(root: norm_root, buffers: [pos_bytes.as(Bytes?), idx_bytes.as(Bytes?)])
+    Facet::Transforms::Weld.apply(norm_doc)
+    pos_acc = norm_doc.root.accessors.not_nil![0]
+    pos_acc.max.should eq([65535.0, 65535.0, 0.0])
+    Facet::Checker.check_document(norm_doc, config: Facet::Checker::CheckConfig.new(deep: true)).passed?.should be_true
+    box = Facet::DocumentMetrics.primitive_aabb_minmax_only(norm_doc.root, norm_doc.root.meshes.not_nil![0].primitives[0])
+    box.max.x.should be_close(1.0, 1e-6)
+
+    # Quantize skips EXT_mesh_gpu_instancing nodes
+    inst_doc = build_closed_cube_doc
+    inst_doc.root.nodes.not_nil![0].extensions = {
+      "EXT_mesh_gpu_instancing" => JSON.parse(%({"attributes":{"TRANSLATION":0}})),
+    }
+    q_rep = Facet::Transforms::Quantize.apply(inst_doc)
+    q_rep.positions_quantized.should eq(0)
+  end
+
+  it "supports EXT_meshopt_compression fallback on buffers[0], preserves spaces in orphan ref regex, and protects Atlas AO/KTX2" do
+    # EXT_meshopt_compression fallback at buffers[0]
+    gltf_json = <<-JSON
+      {
+        "asset": {"version": "2.0"},
+        "extensionsUsed": ["EXT_meshopt_compression"],
+        "extensionsRequired": ["EXT_meshopt_compression"],
+        "buffers": [
+          {"byteLength": 36, "extensions": {"EXT_meshopt_compression": {"fallback": true}}}
+        ],
+        "bufferViews": [
+          {"buffer": 0, "byteOffset": 0, "byteLength": 16}
+        ]
+      }
+      JSON
+    FacetFixtures.with_temp_dir do |dir|
+      gltf_path = File.join(dir, "fallback0.gltf")
+      File.write(gltf_path, gltf_json)
+      doc = Facet::Document.load(gltf_path, strict: true)
+      doc.buffers[0].should be_nil
+
+      # ORPHAN_REF_REGEX preserves spaces inside res://.godot/imported/
+      refs = "path = \"res://.godot/imported/my hero icon.png-abc123.ctex\""
+      md = Facet::GodotImports::ORPHAN_REF_REGEX.match(refs)
+      md.not_nil![0].should eq("res://.godot/imported/my hero icon.png-abc123.ctex")
+    end
+
+    # Atlas rejects KTX2 materials and defaults AO to 255 when occlusionTexture is nil
+    mr_rgba = Bytes.new(4 * 4 * 4, 0_u8)
+    (4 * 4).times do |px|
+      off = px * 4
+      mr_rgba[off] = 0_u8
+      mr_rgba[off + 1] = 180_u8
+      mr_rgba[off + 2] = 60_u8
+      mr_rgba[off + 3] = 255_u8
+    end
+    mr_png = Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(mr_rgba, 4, 4))
+    doc = build_closed_cube_doc
+    mesh = doc.root.meshes.not_nil![0]
+    uv_io = IO::Memory.new
+    8.times { uv_io.write_bytes(0.5_f32, IO::ByteFormat::LittleEndian); uv_io.write_bytes(0.5_f32, IO::ByteFormat::LittleEndian) }
+    uv_acc = doc.append_accessor(uv_io.to_slice, Facet::AccessorView::FLOAT, 8, "VEC2")
+    prim0 = mesh.primitives[0]
+    prim0.attributes["TEXCOORD_0"] = uv_acc
+    prim1 = Facet::Schema::Primitive.new(attributes: prim0.attributes.dup, indices: prim0.indices, mode: 4, material: 1)
+    prim2 = Facet::Schema::Primitive.new(attributes: prim0.attributes.dup, indices: prim0.indices, mode: 4, material: 2)
+    mesh.primitives = [prim0, prim1, prim2]
+
+    mr_bv = doc.append_buffer_view(mr_png)
+    ktx_bv = doc.append_buffer_view(Bytes[0xAB_u8, 0x4B_u8, 0x54_u8, 0x58_u8])
+    doc.root.images = [
+      Facet::Schema::Image.new(buffer_view: mr_bv, mime_type: "image/png"),
+      Facet::Schema::Image.new(buffer_view: ktx_bv, mime_type: "image/ktx2"),
+    ]
+    doc.root.textures = [
+      Facet::Schema::Texture.new(source: 0),
+      Facet::Schema::Texture.new(extensions: {"KHR_texture_basisu" => JSON.parse(%({"source":1}))}),
+    ]
+    doc.root.materials = [
+      Facet::Schema::Material.new(
+        pbr_metallic_roughness: Facet::Schema::PBRMetallicRoughness.new(
+          metallic_roughness_texture: Facet::Schema::TextureInfo.new(index: 0)
+        )
+      ),
+      Facet::Schema::Material.new(
+        pbr_metallic_roughness: Facet::Schema::PBRMetallicRoughness.new(
+          base_color_factor: [0.2, 0.8, 0.2, 1.0]
+        )
+      ),
+      Facet::Schema::Material.new(
+        pbr_metallic_roughness: Facet::Schema::PBRMetallicRoughness.new(
+          base_color_texture: Facet::Schema::TextureInfo.new(index: 1)
+        )
+      ),
+    ]
+    prim0.material = 0
+    atlas_rep = Facet::Transforms::Atlas.apply(doc, Facet::Transforms::AtlasOptions.new(include_untextured: true))
+    atlas_rep.materials_merged.should eq(2)
+    atlas_rep.materials_skipped.should eq(1)
+    atlas_mat = doc.root.materials.not_nil!.find! { |mat| mat.name == "Atlas_Merged" }
+    orm_img_idx = atlas_mat.occlusion_texture.not_nil!.index
+    orm_tex = doc.root.textures.not_nil![orm_img_idx]
+    orm_bytes = doc.image_bytes(orm_tex.source.not_nil!).not_nil!
+    decoded_orm = Facet::NativeImage.decode_rgba(orm_bytes).not_nil!
+    decoded_orm.pixels[0].should eq(255_u8)
+  end
 end

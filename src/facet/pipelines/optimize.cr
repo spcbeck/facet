@@ -239,6 +239,7 @@ module Facet
         output_path : String,
         options : OptimizeOptions = OptimizeOptions.new,
         cache_dir : String? = nil,
+        jobs_override : Int32? = nil,
       ) : OptimizeReport
         will_emit_lods = should_emit_lods?(input_path, options)
         cache_key : String? = nil
@@ -283,7 +284,7 @@ module Facet
 
         geom_reps = apply_geometry_and_scene(doc, options)
         lod_base_doc = will_emit_lods ? doc.deep_clone : nil
-        resize_rep, prune_rep, quant_rep, comp_rep = apply_textures_and_finalize(doc, options, file_bytes)
+        resize_rep, prune_rep, quant_rep, comp_rep = apply_textures_and_finalize(doc, options, file_bytes, jobs_override: jobs_override)
 
         output_bytes = Packer.save_document(doc, output_path)
         saved_bytes = file_bytes - output_bytes
@@ -335,7 +336,7 @@ module Facet
             output_dir: lod_dir,
             jobs: options.jobs
           )
-          lod_rep = Lod.generate(lod_doc, stem, ext, lod_opts, input_label: output_path, input_bytes: output_bytes)
+          lod_rep = Lod.generate(lod_doc, stem, ext, lod_opts, input_label: output_path, input_bytes: output_bytes, jobs_override: jobs_override)
         end
 
         rep = OptimizeReport.new(
@@ -492,6 +493,7 @@ module Facet
         doc : Document,
         options : OptimizeOptions,
         bytes_before : Int64,
+        jobs_override : Int32? = nil,
       ) : {ResizeReport?, PruneReport?, QuantizeReport?, CompressReport?}
         resize_rep : ResizeReport? = nil
         prune_rep : PruneReport? = nil
@@ -522,7 +524,7 @@ module Facet
               normal_max_size: options.resize_normal_max_size,
               orm_max_size: options.resize_orm_max_size,
               emissive_max_size: options.resize_emissive_max_size,
-              jobs: options.jobs
+              jobs: jobs_override || options.jobs
             )
           )
         end
@@ -611,9 +613,11 @@ module Facet
           Dir.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
         end
 
+        worker_count = ::Math.max(1, ::Math.min(jobs, pairs.size))
+        inner_jobs = worker_count > 1 ? 1 : nil
         reports = Parallel.map(pairs, jobs: jobs) do |pair|
           file_opts = config_resolver ? config_resolver.call(pair[0]) : options
-          run(pair[0], pair[1], file_opts, cache_dir: cache_dir)
+          run(pair[0], pair[1], file_opts, cache_dir: cache_dir, jobs_override: inner_jobs)
         end
 
         in_total = 0_i64

@@ -143,4 +143,50 @@ describe "facet img-diff and montage --diff" do
       rep.failures.size.should eq(1)
     end
   end
+
+  it "detects alpha-only differences, transparent unbled backgrounds, and deduplicates colliding heatmap names" do
+    FacetFixtures.with_temp_dir do |dir|
+      # Alpha-only diff
+      buf_a = Bytes.new(8 * 8 * 4, 255_u8)
+      buf_b = buf_a.dup
+      buf_b[3] = 0_u8
+      p1 = File.join(dir, "alpha_a.png")
+      p2 = File.join(dir, "alpha_b.png")
+      File.write(p1, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf_a, 8, 8)))
+      File.write(p2, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(buf_b, 8, 8)))
+
+      alpha_rep = Facet.img_diff(p1, p2)
+      alpha_rep.changed_pixels.should eq(1_i64)
+      alpha_rep.max_delta.should eq(255)
+      alpha_rep.mae.should be > 0.0
+
+      # Unbled transparent corners with nonzero RGB should not mark transparent pixels as foreground
+      unbled_a = Bytes.new(16 * 16 * 4, 0_u8)
+      (16 * 16).times do |px|
+        off = px * 4
+        unbled_a[off] = 200_u8
+        unbled_a[off + 3] = 0_u8
+      end
+      unbled_a[(8 * 16 + 8) * 4 + 3] = 255_u8
+      unbled_b = unbled_a.dup
+      unbled_b[(8 * 16 + 8) * 4] = 50_u8
+      ua_path = File.join(dir, "unbled_a.png")
+      ub_path = File.join(dir, "unbled_b.png")
+      File.write(ua_path, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(unbled_a, 16, 16)))
+      File.write(ub_path, Facet::NativeImage.encode_png(Facet::NativeImage::DecodedRGBA.new(unbled_b, 16, 16)))
+
+      unbled_rep = Facet.img_diff(ua_path, ub_path)
+      unbled_rep.fg_changed_percent.should be_close(100.0, 0.1)
+
+      # Colliding sanitized heatmap filenames
+      heat_dir = File.join(dir, "heats")
+      pairs = [
+        Facet::ImgDiff::PairInput.new("a/b", p1, p1),
+        Facet::ImgDiff::PairInput.new("a:b", p1, p2),
+      ]
+      multi = Facet::ImgDiff.compare_pairs(pairs, heatmap_dir: heat_dir, jobs: 2)
+      heats = multi.pairs.compact_map(&.report.heatmap)
+      heats.uniq.size.should eq(2)
+    end
+  end
 end

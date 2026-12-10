@@ -183,10 +183,14 @@ module Facet
 
       abs_sum = 0_i64
       sq_sum = 0.0
+      rgba_abs_sum = 0_i64
+      rgba_sq_sum = 0.0
       fg_abs_sum = 0_i64
+      fg_rgba_abs_sum = 0_i64
       changed_pixels = 0_i64
       fg_pixels = 0_i64
       fg_changed_pixels = 0_i64
+      has_alpha_delta = false
       max_delta = 0
 
       n_pix.times do |idx|
@@ -209,29 +213,39 @@ module Facet
         dr = (ar - br).abs
         dg = (ag - bg_c).abs
         db = (ab - bb).abs
+        da = (aa - ba).abs
+        has_alpha_delta = true if da > 0
         pix_sum = dr + dg + db
+        rgba_pix_sum = pix_sum + da
         abs_sum += pix_sum
         sq_sum += (dr * dr + dg * dg + db * db).to_f64
+        rgba_abs_sum += rgba_pix_sum
+        rgba_sq_sum += (dr * dr + dg * dg + db * db + da * da).to_f64
 
-        pix_max = ::Math.max(dr, ::Math.max(dg, db))
+        pix_max = ::Math.max(::Math.max(dr, dg), ::Math.max(db, da))
         max_delta = pix_max if pix_max > max_delta
 
         is_changed = pix_max > thresh
         changed_pixels += 1_i64 if is_changed
 
-        is_fg = (ar - bg_r).abs > bg_tol ||
-                (ag - bg_g).abs > bg_tol ||
-                (ab - bg_b).abs > bg_tol ||
-                (aa - bg_a).abs > bg_tol ||
-                (br - bg_r).abs > bg_tol ||
-                (bg_c - bg_g).abs > bg_tol ||
-                (bb - bg_b).abs > bg_tol ||
-                (ba - bg_a).abs > bg_tol
+        is_fg = if bg_a <= 8
+                  aa > bg_tol || ba > bg_tol
+                else
+                  (ar - bg_r).abs > bg_tol ||
+                    (ag - bg_g).abs > bg_tol ||
+                    (ab - bg_b).abs > bg_tol ||
+                    (aa - bg_a).abs > bg_tol ||
+                    (br - bg_r).abs > bg_tol ||
+                    (bg_c - bg_g).abs > bg_tol ||
+                    (bb - bg_b).abs > bg_tol ||
+                    (ba - bg_a).abs > bg_tol
+                end
 
         if is_fg
           fg_mask[idx] = 1_u8
           fg_pixels += 1_i64
           fg_abs_sum += pix_sum
+          fg_rgba_abs_sum += rgba_pix_sum
           fg_changed_pixels += 1_i64 if is_changed
         end
 
@@ -259,9 +273,11 @@ module Facet
 
       ssim, fg_ssim = compute_block_ssim(luma_a, luma_b, fg_mask, w, h, fg_pixels)
 
-      denom = n_pix.to_f64 * 3.0
-      mae_val = abs_sum.to_f64 / denom
-      mse_val = sq_sum / denom
+      denom = has_alpha_delta ? (n_pix.to_f64 * 4.0) : (n_pix.to_f64 * 3.0)
+      eff_abs_sum = has_alpha_delta ? rgba_abs_sum : abs_sum
+      eff_sq_sum = has_alpha_delta ? rgba_sq_sum : sq_sum
+      mae_val = eff_abs_sum.to_f64 / denom
+      mse_val = eff_sq_sum / denom
       rmse_val = ::Math.sqrt(mse_val)
       psnr_val = if mse_val <= 1e-12
                    100.0
@@ -271,7 +287,9 @@ module Facet
 
       changed_pct = (changed_pixels.to_f64 / n_pix.to_f64) * 100.0
       fg_changed_pct = fg_pixels > 0 ? (fg_changed_pixels.to_f64 / fg_pixels.to_f64) * 100.0 : 0.0
-      fg_mae_val = fg_pixels > 0 ? (fg_abs_sum.to_f64 / (fg_pixels.to_f64 * 3.0)) : mae_val
+      fg_mae_denom = has_alpha_delta ? 4.0 : 3.0
+      fg_eff_abs = has_alpha_delta ? fg_rgba_abs_sum : fg_abs_sum
+      fg_mae_val = fg_pixels > 0 ? (fg_eff_abs.to_f64 / (fg_pixels.to_f64 * fg_mae_denom)) : mae_val
 
       failures = [] of String
       if min_s = options.min_ssim
@@ -359,9 +377,7 @@ module Facet
                   else
                     NativeImage.encode_png(h_img)
                   end
-        dir = File.dirname(dest)
-        FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
-        File.write(dest, encoded)
+        FS.atomic_write(dest, encoded)
       end
 
       report
@@ -399,13 +415,24 @@ module Facet
         FileUtils.mkdir_p(hdir) unless hdir == "." || Dir.exists?(hdir)
       end
 
-      named_reports = Parallel.map(pairs, jobs: jobs) do |pair|
+      used_heat_paths = Set(String).new
+      pair_tasks = pairs.map do |pair|
         heat_path = pair.heatmap_path || heatmap_dir.try do |dir|
           safe_name = pair.name.gsub(/[^A-Za-z0-9._-]/, "_").gsub(/^\.+/, "")
           safe_name = "pair" if safe_name.empty?
-          File.join(dir, "#{safe_name}_diff.png")
+          candidate = File.join(dir, "#{safe_name}_diff.png")
+          suffix_num = 2
+          while used_heat_paths.includes?(File.expand_path(candidate))
+            candidate = File.join(dir, "#{safe_name}_#{suffix_num}_diff.png")
+            suffix_num += 1
+          end
+          used_heat_paths << File.expand_path(candidate)
+          candidate
         end
+        {pair, heat_path}
+      end
 
+      named_reports = Parallel.map(pair_tasks, jobs: jobs) do |(pair, heat_path)|
         pair_opts = Options.new(
           pixel_threshold: options.pixel_threshold,
           bg_tolerance: options.bg_tolerance,
@@ -471,27 +498,17 @@ module Facet
         {0, ::Math.max(0, h - 1)},
         {::Math.max(0, w - 1), ::Math.max(0, h - 1)},
       ]
-      rs = [] of Int32
-      gs = [] of Int32
-      bs = [] of Int32
-      alphas = [] of Int32
-      coords.each do |(cx, cy)|
+      corners = coords.map do |(cx, cy)|
         off = (cy.to_i64 * w.to_i64 + cx.to_i64) * 4_i64
-        rs << pixels[off].to_i32
-        gs << pixels[off + 1].to_i32
-        bs << pixels[off + 2].to_i32
-        alphas << pixels[off + 3].to_i32
+        {
+          pixels[off].to_i32,
+          pixels[off + 1].to_i32,
+          pixels[off + 2].to_i32,
+          pixels[off + 3].to_i32,
+        }
       end
-      rs.sort!
-      gs.sort!
-      bs.sort!
-      alphas.sort!
-      bg_a = alphas[1]
-      if bg_a <= 8
-        {0, 0, 0, bg_a}
-      else
-        {rs[1], gs[1], bs[1], bg_a}
-      end
+      corners.sort_by! { |pix| {pix[3], pix[0] + pix[1] + pix[2]} }
+      corners[1]
     end
 
     private def self.compute_block_ssim(

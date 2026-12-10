@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-09
+
+### Fixed
+* **Concurrency & thread bounding (`Parallel`, `Tex`, `Optimize`, `Lod`):** Synchronized shared `ExecutionContext::Parallel` reuse via `@@pool_mutex`, bounded inner `ktx2_threads`/`jobs` under outer batch workers, and switched output/import writes to `FS.atomic_write`.
+* **glTF correctness & meshopt (`Document`, `Quantize`, `Atlas`, `Weld`, `Simplify`, `Reorder`):** Emitted unnormalized raw glTF accessor `min`/`max` bounds per glTF 2.0 §3.7.2.1, synchronized `EXT_meshopt_compression` lazy decoding and fallback buffer handling, excluded `EXT_mesh_gpu_instancing` nodes from position quantization, and skipped undecodable/KTX2 textures in atlas packing with safe AO defaults.
+* **Raster diff & Godot `.import` regex (`ImgDiff`, `GodotImports`):** Included alpha channel deltas in `ImgDiff`, fixed corner background selection and transparent pixel checks, deduplicated colliding heatmap filenames atomically, and allowed spaces in `ORPHAN_REF_REGEX`.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

@@ -184,7 +184,11 @@ module Facet
         tiers
       end
 
-      def self.generate(input_path : String, options : LodOptions = LodOptions.new) : LodReport
+      def self.generate(
+        input_path : String,
+        options : LodOptions = LodOptions.new,
+        jobs_override : Int32? = nil,
+      ) : LodReport
         src_doc = Document.load(input_path, strict: true)
         input_bytes = File.size(input_path).to_i64
         ext = File.extname(input_path)
@@ -227,7 +231,7 @@ module Facet
                              jobs: options.jobs
                            )
                          end
-        generate(src_doc, stem, ext, effective_opts, input_label: input_path, input_bytes: input_bytes)
+        generate(src_doc, stem, ext, effective_opts, input_label: input_path, input_bytes: input_bytes, jobs_override: jobs_override)
       end
 
       def self.generate(
@@ -237,6 +241,7 @@ module Facet
         options : LodOptions = LodOptions.new,
         input_label : String? = nil,
         input_bytes : Int64? = nil,
+        jobs_override : Int32? = nil,
       ) : LodReport
         if options.tiers.empty?
           raise ValidationError.new("At least one LOD tier must be specified")
@@ -327,7 +332,7 @@ module Facet
                 normal_max_size: options.normal_max_size,
                 orm_max_size: options.orm_max_size,
                 emissive_max_size: options.emissive_max_size,
-                jobs: options.jobs
+                jobs: jobs_override || options.jobs
               )
             )
           end
@@ -405,8 +410,10 @@ module Facet
         reports = if work.empty?
                     [] of LodReport
                   else
+                    worker_count = ::Math.max(1, ::Math.min(jobs, work.size))
+                    inner_jobs = worker_count > 1 ? 1 : nil
                     Parallel.map(work, jobs: jobs) do |item|
-                      generate(item[0], item[1])
+                      generate(item[0], item[1], jobs_override: inner_jobs)
                     end
                   end
 

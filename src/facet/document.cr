@@ -26,10 +26,11 @@ module Facet
       @unsafe_resources : Array({String, String}) = [] of {String, String},
     )
       @decoded_meshopt_views = Hash(Int32, Bytes).new
+      @meshopt_mutex = Mutex.new
     end
 
     def buffers=(value : Array(Bytes?)) : Array(Bytes?)
-      @decoded_meshopt_views.clear
+      @meshopt_mutex.synchronize { @decoded_meshopt_views.clear }
       @buffers = value
     end
 
@@ -288,8 +289,7 @@ module Facet
 
       bv = views[index]
       if Schema::Extensions.meshopt_view?(bv)
-        buf = buffer_bytes(bv.buffer)
-        if buf.nil?
+        @meshopt_mutex.synchronize do
           if cached = @decoded_meshopt_views[index]?
             return cached
           end
@@ -440,6 +440,9 @@ module Facet
     end
 
     def to_glb_bytes : Bytes
+      if @buffers.size > 1 && @buffers[1..].any? { |buf| !buf.nil? && buf.size > 0 }
+        raise ValidationError.new("Cannot serialize GLB with uncompacted extra buffers (#{@buffers.size} buffers); compact buffers first")
+      end
       json_bytes = @root.to_json.to_slice
       bin_bytes = @buffers.first? ? @buffers[0] : nil
       GLB::Writer.to_bytes(json_bytes, bin_bytes)
@@ -540,17 +543,17 @@ module Facet
             missing << "buffers[#{idx}] (#{uri})"
             raise IOError.new("Cannot resolve relative buffer URI without base directory: #{uri}") if strict
           end
+        elsif idx == 0 && (bin = glb_bin)
+          result[idx] = bin
+        elsif meshopt_fallback_buffer?(buf)
+          result[idx] = nil
         elsif idx == 0
-          if bin = glb_bin
-            result[idx] = bin
-          elsif buf.byte_length == 0
+          if buf.byte_length == 0
             result[idx] = Bytes.empty
           else
             missing << "buffers[0] (missing GLB BIN chunk)"
             raise ParseError.new("GLB buffer[0] requires BIN chunk (#{buf.byte_length} bytes), but none found") if strict
           end
-        elsif meshopt_fallback_buffer?(buf)
-          result[idx] = nil
         else
           missing << "buffers[#{idx}] (missing uri)"
           raise ParseError.new("Buffer[#{idx}] has no URI") if strict

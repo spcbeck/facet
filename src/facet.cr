@@ -68,7 +68,7 @@ require "./facet/watch"
 # puts "Triangles: #{report.triangles}, Draw calls: #{report.draw_calls}"
 # ```
 module Facet
-  VERSION = "0.5.0"
+  VERSION = "0.5.1"
 
   # Loads a `.gltf` or `.glb` asset from *path* into a `Document`.
   def self.load(path : String, strict : Bool = true) : Document

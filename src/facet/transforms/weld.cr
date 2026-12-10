@@ -159,7 +159,8 @@ module Facet
               new_min : Array(Float64)? = nil
               new_max : Array(Float64)? = nil
               if slice_info.name == "POSITION" || (!slice_info.accessor.min.nil? && !slice_info.accessor.max.nil?)
-                new_min, new_max = AccessorView.compute_min_max(new_data, kept_count, slice_info.comp_type, slice_info.comp_count, slice_info.accessor.normalized == true)
+                # glTF 2.0 spec §3.7.2.1: accessor min/max store raw unnormalized component values even when normalized=true
+                new_min, new_max = AccessorView.compute_min_max(new_data, kept_count, slice_info.comp_type, slice_info.comp_count, false)
               end
 
               buf_idx = doc.buffers.size

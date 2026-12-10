@@ -179,6 +179,7 @@ module Facet
             node.skin.nil? &&
               node.weights.nil? &&
               ((ch = node.children).nil? || ch.empty?) &&
+              !(node.extensions.try(&.has_key?("EXT_mesh_gpu_instancing")) == true) &&
               !animated_nodes.includes?(n_idx)
           end
           next unless nodes_safe
