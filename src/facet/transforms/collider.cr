@@ -9,6 +9,11 @@ module Facet
       getter? embed : Bool
       getter name : String?
       getter max_verts : Int32
+      getter resolution : Int32
+      getter? shell : Bool
+      getter? solve : Bool
+      getter? khr_physics : Bool
+      getter physics_mass : Float64?
 
       def initialize(
         @mode : String = "convex",
@@ -17,6 +22,11 @@ module Facet
         @embed : Bool = false,
         @name : String? = nil,
         @max_verts : Int32 = 64,
+        @resolution : Int32 = 32,
+        @shell : Bool = false,
+        @solve : Bool = false,
+        @khr_physics : Bool = false,
+        @physics_mass : Float64? = nil,
       )
       end
     end
@@ -32,6 +42,7 @@ module Facet
       getter collider_vertices : Int64
       getter bytes_before : Int64
       getter bytes_after : Int64
+      getter? khr_physics : Bool
 
       def initialize(
         @mode : String,
@@ -42,6 +53,7 @@ module Facet
         @collider_vertices : Int64,
         @bytes_before : Int64,
         @bytes_after : Int64,
+        @khr_physics : Bool = false,
       )
       end
     end
@@ -62,8 +74,8 @@ module Facet
 
       def self.apply(doc : Document, options : ColliderOptions = ColliderOptions.new) : ColliderReport
         mode = options.mode.downcase
-        unless {"convex", "trimesh", "box"}.includes?(mode)
-          raise ValidationError.new("Unsupported collider mode '#{options.mode}' (expected convex, trimesh, or box)")
+        unless {"convex", "trimesh", "box", "voxel", "sphere", "capsule"}.includes?(mode)
+          raise ValidationError.new("Unsupported collider mode '#{options.mode}' (expected convex, trimesh, box, voxel, sphere, or capsule)")
         end
         if options.ratio <= 0.0 || options.ratio > 1.0 || !options.ratio.finite?
           raise ValidationError.new("Collider --ratio must be in (0.0, 1.0] (got #{options.ratio})")
@@ -74,34 +86,63 @@ module Facet
         if options.max_verts < 4
           raise ValidationError.new("Collider --max-verts must be >= 4 (got #{options.max_verts})")
         end
+        if options.resolution < 4 || options.resolution > 256
+          raise ValidationError.new("Collider --resolution must be in 4..256 (got #{options.resolution})")
+        end
+        if mass = options.physics_mass
+          if mass <= 0.0 || !mass.finite?
+            raise ValidationError.new("Collider --mass must be > 0.0 (got #{mass})")
+          end
+        end
+
+        use_khr_physics = options.khr_physics? || mode == "sphere" || mode == "capsule"
+        implicit_mode = use_khr_physics && {"box", "sphere", "capsule"}.includes?(mode)
 
         root = doc.root
         bytes_before = GraphRefs.document_payload_bytes(doc)
 
         src_verts, src_indices, world_aabb = collect_world_geometry(doc, root)
         source_tris = (src_indices.size // 3).to_i64
-        if src_verts.empty? || source_tris == 0
-          raise ValidationError.new("Document contains no triangle geometry for collider generation")
+        if src_verts.empty? || (source_tris == 0 && !implicit_mode)
+          raise ValidationError.new("Document contains no geometry for collider generation")
         end
 
-        col_verts, col_indices = case mode
-                                 when "box"
-                                   build_box_collider(world_aabb)
-                                 when "trimesh"
-                                   build_trimesh_collider(src_verts, src_indices, options.ratio, options.error, world_aabb)
-                                 else
-                                   build_convex_hull_collider(src_verts, world_aabb, options.max_verts)
-                                 end
-
-        col_tris = (col_indices.size // 3).to_i64
-        col_v_cnt = col_verts.size.to_i64
         node_name = options.name || (mode == "convex" ? "Collider-convcolonly" : "Collider-colonly")
 
-        if options.embed?
-          embed_collider!(doc, root, col_verts, col_indices, node_name)
+        if implicit_mode
+          col_tris = 0_i64
+          col_v_cnt = 0_i64
+          apply_implicit_khr_collider!(doc, root, mode, world_aabb, src_verts, node_name, options.embed?, options.physics_mass)
         else
-          replace_with_standalone_collider!(doc, root, col_verts, col_indices, node_name)
-          Prune.apply(doc)
+          col_verts, col_indices = case mode
+                                   when "box"
+                                     build_box_collider(world_aabb)
+                                   when "trimesh"
+                                     build_trimesh_collider(src_verts, src_indices, options.ratio, options.error, world_aabb)
+                                   when "voxel"
+                                     build_voxel_collider(
+                                       src_verts,
+                                       src_indices,
+                                       options.resolution,
+                                       options.shell?,
+                                       options.solve?,
+                                       options.ratio,
+                                       options.error,
+                                       world_aabb
+                                     )
+                                   else
+                                     build_convex_hull_collider(src_verts, world_aabb, options.max_verts)
+                                   end
+
+          col_tris = (col_indices.size // 3).to_i64
+          col_v_cnt = col_verts.size.to_i64
+
+          if options.embed?
+            embed_collider!(doc, root, col_verts, col_indices, node_name, use_khr_physics, mode == "convex", options.physics_mass)
+          else
+            replace_with_standalone_collider!(doc, root, col_verts, col_indices, node_name, use_khr_physics, mode == "convex", options.physics_mass)
+            Prune.apply(doc)
+          end
         end
 
         bytes_after = GraphRefs.document_payload_bytes(doc)
@@ -113,7 +154,8 @@ module Facet
           collider_triangles: col_tris,
           collider_vertices: col_v_cnt,
           bytes_before: bytes_before,
-          bytes_after: bytes_after
+          bytes_after: bytes_after,
+          khr_physics: use_khr_physics
         )
       end
 
@@ -253,6 +295,30 @@ module Facet
         final_cnt = kept.to_i32
         return compact_indexed_mesh(w_verts, w_indices) if final_cnt < 12
         compact_indexed_mesh(w_verts, dest_idx[0, final_cnt].to_a)
+      end
+
+      private def self.build_voxel_collider(
+        src_verts : Array(Math::Vec3),
+        src_indices : Array(UInt32),
+        resolution : Int32,
+        shell : Bool,
+        solve : Bool,
+        ratio : Float64,
+        target_error : Float64,
+        world_aabb : Math::AABB,
+      ) : {Array(Math::Vec3), Array(UInt32)}
+        vox_verts, vox_indices = Remesh.remesh_geometry(
+          src_verts,
+          src_indices,
+          resolution,
+          shell: shell,
+          solve: solve
+        )
+        return build_box_collider(world_aabb) if vox_verts.size < 4 || vox_indices.size < 12
+        if ratio < 1.0
+          return build_trimesh_collider(vox_verts, vox_indices, ratio, target_error, world_aabb)
+        end
+        compact_indexed_mesh(vox_verts, vox_indices)
       end
 
       private def self.build_convex_hull_collider(src_verts : Array(Math::Vec3), world_aabb : Math::AABB, max_verts : Int32 = 64) : {Array(Math::Vec3), Array(UInt32)}
@@ -428,6 +494,9 @@ module Facet
         verts : Array(Math::Vec3),
         indices : Array(UInt32),
         node_name : String,
+        khr_physics : Bool = false,
+        convex_hull : Bool = false,
+        physics_mass : Float64? = nil,
       ) : {Int32, Int32}
         meshes = root.meshes ||= [] of Schema::Mesh
         nodes = root.nodes ||= [] of Schema::Node
@@ -478,8 +547,16 @@ module Facet
           name: node_name,
           primitives: [Schema::Primitive.new(attributes: {"POSITION" => pos_acc_i}, indices: idx_acc_i, mode: 4)]
         )
+
+        node_exts = if khr_physics
+                      ensure_extension_used!(root, Schema::Extensions::KHR_PHYSICS_RIGID_BODIES)
+                      geom_hash = {"mesh" => JSON::Any.new(mesh_i.to_i64)}
+                      geom_hash["convexHull"] = JSON::Any.new(true) if convex_hull
+                      build_physics_node_extensions(geom_hash, physics_mass)
+                    end
+
         node_i = nodes.size
-        nodes << Schema::Node.new(name: node_name, mesh: mesh_i)
+        nodes << Schema::Node.new(name: node_name, mesh: mesh_i, extensions: node_exts)
         {mesh_i, node_i}
       end
 
@@ -489,13 +566,12 @@ module Facet
         verts : Array(Math::Vec3),
         indices : Array(UInt32),
         node_name : String,
+        khr_physics : Bool = false,
+        convex_hull : Bool = false,
+        physics_mass : Float64? = nil,
       ) : Nil
-        _, node_i = build_collider_mesh_and_node(doc, root, verts, indices, node_name)
-        scenes = root.scenes ||= [Schema::Scene.new(nodes: [] of Int32)]
-        s_idx = root.scene || 0
-        scene = (s_idx >= 0 && s_idx < scenes.size) ? scenes[s_idx] : scenes[0]
-        s_nodes = scene.nodes ||= [] of Int32
-        s_nodes << node_i
+        _, node_i = build_collider_mesh_and_node(doc, root, verts, indices, node_name, khr_physics, convex_hull, physics_mass)
+        append_scene_node!(root, node_i)
       end
 
       private def self.replace_with_standalone_collider!(
@@ -504,7 +580,118 @@ module Facet
         verts : Array(Math::Vec3),
         indices : Array(UInt32),
         node_name : String,
+        khr_physics : Bool = false,
+        convex_hull : Bool = false,
+        physics_mass : Float64? = nil,
       ) : Nil
+        reset_scene_for_standalone!(doc, root)
+
+        _, node_i = build_collider_mesh_and_node(doc, root, verts, indices, node_name, khr_physics, convex_hull, physics_mass)
+        root.scene = 0
+        root.scenes = [Schema::Scene.new(nodes: [node_i])]
+      end
+
+      private def self.apply_implicit_khr_collider!(
+        doc : Document,
+        root : Schema::Root,
+        mode : String,
+        world_aabb : Math::AABB,
+        src_verts : Array(Math::Vec3),
+        node_name : String,
+        embed : Bool,
+        physics_mass : Float64?,
+      ) : Nil
+        reset_scene_for_standalone!(doc, root) unless embed
+
+        mn = world_aabb.min
+        mx = world_aabb.max
+        center = Math::Vec3.new((mn.x + mx.x) * 0.5, (mn.y + mx.y) * 0.5, (mn.z + mx.z) * 0.5)
+        sx = ::Math.max(mx.x - mn.x, 1e-4)
+        sy = ::Math.max(mx.y - mn.y, 1e-4)
+        sz = ::Math.max(mx.z - mn.z, 1e-4)
+
+        shape_obj = case mode
+                    when "sphere"
+                      max_r2 = 0.0
+                      src_verts.each do |vert|
+                        dx = vert.x - center.x
+                        dy = vert.y - center.y
+                        dz = vert.z - center.z
+                        d2 = dx * dx + dy * dy + dz * dz
+                        max_r2 = d2 if d2 > max_r2
+                      end
+                      radius = ::Math.max(::Math.sqrt(max_r2), 1e-4)
+                      {
+                        "type"   => JSON::Any.new("sphere"),
+                        "sphere" => JSON::Any.new({"radius" => JSON::Any.new(radius)}),
+                      }
+                    when "capsule"
+                      radius = ::Math.max(::Math.max(sx * 0.5, sz * 0.5), 1e-4)
+                      cyl_h = ::Math.max(sy - 2.0 * radius, 1e-4)
+                      {
+                        "type"    => JSON::Any.new("capsule"),
+                        "capsule" => JSON::Any.new({
+                          "height"       => JSON::Any.new(cyl_h),
+                          "radiusTop"    => JSON::Any.new(radius),
+                          "radiusBottom" => JSON::Any.new(radius),
+                        }),
+                      }
+                    else
+                      {
+                        "type" => JSON::Any.new("box"),
+                        "box"  => JSON::Any.new({"size" => JSON::Any.new([JSON::Any.new(sx), JSON::Any.new(sy), JSON::Any.new(sz)])}),
+                      }
+                    end
+
+        root_exts = root.extensions ||= {} of String => JSON::Any
+        existing_implicit = root_exts[Schema::Extensions::KHR_IMPLICIT_SHAPES]?.try(&.as_h?) || {} of String => JSON::Any
+        shapes_arr = existing_implicit["shapes"]?.try(&.as_a?).try(&.dup) || [] of JSON::Any
+        shape_idx = shapes_arr.size
+        shapes_arr << JSON::Any.new(shape_obj)
+        existing_implicit["shapes"] = JSON::Any.new(shapes_arr)
+        root_exts[Schema::Extensions::KHR_IMPLICIT_SHAPES] = JSON::Any.new(existing_implicit)
+
+        ensure_extension_used!(root, Schema::Extensions::KHR_IMPLICIT_SHAPES)
+        ensure_extension_used!(root, Schema::Extensions::KHR_PHYSICS_RIGID_BODIES)
+
+        node_exts = build_physics_node_extensions({"shape" => JSON::Any.new(shape_idx.to_i64)}, physics_mass)
+
+        nodes = root.nodes ||= [] of Schema::Node
+        node_i = nodes.size
+        nodes << Schema::Node.new(
+          name: node_name,
+          translation: [center.x, center.y, center.z],
+          extensions: node_exts
+        )
+
+        if embed
+          append_scene_node!(root, node_i)
+        else
+          root.scene = 0
+          root.scenes = [Schema::Scene.new(nodes: [node_i])]
+        end
+      end
+
+      private def self.build_physics_node_extensions(
+        geom_hash : Hash(String, JSON::Any),
+        physics_mass : Float64?,
+      ) : Hash(String, JSON::Any)
+        rb_hash = {"collider" => JSON::Any.new({"geometry" => JSON::Any.new(geom_hash)})}
+        if mass = physics_mass
+          rb_hash["motion"] = JSON::Any.new({"mass" => JSON::Any.new(mass)})
+        end
+        {Schema::Extensions::KHR_PHYSICS_RIGID_BODIES => JSON::Any.new(rb_hash)}
+      end
+
+      private def self.append_scene_node!(root : Schema::Root, node_i : Int32) : Nil
+        scenes = root.scenes ||= [Schema::Scene.new(nodes: [] of Int32)]
+        s_idx = root.scene || 0
+        scene = (s_idx >= 0 && s_idx < scenes.size) ? scenes[s_idx] : scenes[0]
+        s_nodes = scene.nodes ||= [] of Int32
+        s_nodes << node_i
+      end
+
+      private def self.reset_scene_for_standalone!(doc : Document, root : Schema::Root) : Nil
         root.nodes = [] of Schema::Node
         root.meshes = [] of Schema::Mesh
         root.accessors = [] of Schema::Accessor
@@ -518,10 +705,14 @@ module Facet
         root.animations = nil
         root.skins = nil
         root.cameras = nil
+        root.extensions = nil
+        root.extensions_used = nil
+        root.extensions_required = nil
+      end
 
-        _, node_i = build_collider_mesh_and_node(doc, root, verts, indices, node_name)
-        root.scene = 0
-        root.scenes = [Schema::Scene.new(nodes: [node_i])]
+      private def self.ensure_extension_used!(root : Schema::Root, ext_name : String) : Nil
+        used = root.extensions_used ||= [] of String
+        used << ext_name unless used.includes?(ext_name)
       end
     end
   end

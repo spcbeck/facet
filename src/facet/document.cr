@@ -26,7 +26,7 @@ module Facet
       @unsafe_resources : Array({String, String}) = [] of {String, String},
     )
       @decoded_meshopt_views = Hash(Int32, Bytes).new
-      @meshopt_mutex = Mutex.new
+      @meshopt_mutex = Sync::Mutex.new
     end
 
     def buffers=(value : Array(Bytes?)) : Array(Bytes?)

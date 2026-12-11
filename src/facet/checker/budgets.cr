@@ -44,6 +44,21 @@ module Facet
           end
         end
       end
+
+      if max_splats = config.max_splats
+        if report.splats > max_splats
+          issues << Issue.new("error", "BUDGET_MAX_SPLATS", "meshes", "Gaussian splat count #{report.splats} exceeds budget of #{max_splats}")
+        end
+      end
+
+      if config.forbid_uncompressed_splats? && report.splat_primitives > report.compressed_splat_primitives
+        uncompressed = report.splat_primitives - report.compressed_splat_primitives
+        issues << Issue.new("error", "BUDGET_UNCOMPRESSED_SPLATS", "meshes", "Found #{uncompressed} uncompressed Gaussian splat primitive(s) (require SPZ compression)")
+      end
+
+      if config.require_physics_collider? && report.physics_colliders == 0
+        issues << Issue.new("error", "ASSERT_REQUIRE_PHYSICS_COLLIDER", "nodes", "Asset does not declare any KHR_physics_rigid_bodies collider or trigger")
+      end
     end
 
     private def self.validate_pipeline_assertions(

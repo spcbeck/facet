@@ -8,6 +8,7 @@ module Facet
       getter? lock_border : Bool
       getter? vcache : Bool
       getter? weld : Bool
+      getter? preserve_attributes : Bool
       getter skip_materials : Array(String)
       getter protect_prefixes : Array(String)
 
@@ -17,6 +18,7 @@ module Facet
         @lock_border : Bool = false,
         @vcache : Bool = true,
         @weld : Bool = true,
+        @preserve_attributes : Bool = true,
         @skip_materials : Array(String) = [] of String,
         @protect_prefixes : Array(String) = [] of String,
       )
@@ -108,6 +110,7 @@ module Facet
               draco_skipped += 1
               next
             end
+            next if Schema::Extensions.gaussian_splat_primitive?(prim)
             next unless prim.mode.nil? || prim.mode == 4
             next if (targets = prim.targets) && !targets.empty?
 
@@ -162,18 +165,40 @@ module Facet
                 dst_idx = Slice(UInt32).new(icount)
                 res_err = 0.0_f32
                 flags = options.lock_border? ? LibMeshopt::SIMPLIFY_LOCK_BORDER : 0_u32
-                new_icount = LibMeshopt.meshopt_simplify(
-                  dst_idx.to_unsafe,
-                  raw_indices.to_unsafe,
-                  icount.to_u64,
-                  pos_floats.to_unsafe,
-                  vcount.to_u64,
-                  12_u64,
-                  target_icount.to_u64,
-                  options.error.to_f32,
-                  flags,
-                  pointerof(res_err)
-                ).to_i32
+                attr_packed = options.preserve_attributes? ? pack_simplify_attributes(doc, accessors, prim, vcount) : nil
+                new_icount = if attr_packed
+                               attr_floats, attr_weights, attr_count = attr_packed
+                               LibMeshopt.meshopt_simplifyWithAttributes(
+                                 dst_idx.to_unsafe,
+                                 raw_indices.to_unsafe,
+                                 icount.to_u64,
+                                 pos_floats.to_unsafe,
+                                 vcount.to_u64,
+                                 12_u64,
+                                 attr_floats.to_unsafe,
+                                 (attr_count * 4).to_u64,
+                                 attr_weights.to_unsafe,
+                                 attr_count.to_u64,
+                                 Pointer(UInt8).null,
+                                 target_icount.to_u64,
+                                 options.error.to_f32,
+                                 flags,
+                                 pointerof(res_err)
+                               ).to_i32
+                             else
+                               LibMeshopt.meshopt_simplify(
+                                 dst_idx.to_unsafe,
+                                 raw_indices.to_unsafe,
+                                 icount.to_u64,
+                                 pos_floats.to_unsafe,
+                                 vcount.to_u64,
+                                 12_u64,
+                                 target_icount.to_u64,
+                                 options.error.to_f32,
+                                 flags,
+                                 pointerof(res_err)
+                               ).to_i32
+                             end
 
                 if new_icount >= 3 && new_icount < icount
                   active_idx = dst_idx[0, new_icount]
@@ -331,6 +356,81 @@ module Facet
           draco_primitives_skipped: draco_skipped,
           primitives_protected: primitives_protected
         )
+      end
+
+      private def self.pack_simplify_attributes(
+        doc : Document,
+        accessors : Array(Schema::Accessor),
+        prim : Schema::Primitive,
+        vcount : Int32,
+      ) : {Slice(Float32), Slice(Float32), Int32}?
+        sources = [] of {AccessorView, Int32, Float32}
+
+        if n_idx = prim.attributes["NORMAL"]?
+          if n_idx >= 0 && n_idx < accessors.size && accessors[n_idx].type == "VEC3"
+            if nv = doc.accessor_view(n_idx)
+              sources << {nv, 3, 0.5_f32}
+            end
+          end
+        end
+
+        if uv_idx = prim.attributes["TEXCOORD_0"]?
+          if uv_idx >= 0 && uv_idx < accessors.size && accessors[uv_idx].type == "VEC2"
+            if uvv = doc.accessor_view(uv_idx)
+              sources << {uvv, 2, 0.5_f32}
+            end
+          end
+        end
+
+        if col_idx = prim.attributes["COLOR_0"]?
+          if col_idx >= 0 && col_idx < accessors.size
+            ctype = accessors[col_idx].type
+            if ctype == "VEC3" || ctype == "VEC4"
+              if cv = doc.accessor_view(col_idx)
+                sources << {cv, ctype == "VEC4" ? 4 : 3, 0.25_f32}
+              end
+            end
+          end
+        end
+
+        return if sources.empty?
+
+        attr_count = sources.sum(&.[1])
+        weights = Slice(Float32).new(attr_count)
+        w_off = 0
+        sources.each do |_, comps, w|
+          comps.times do
+            weights[w_off] = w
+            w_off += 1
+          end
+        end
+
+        floats = Slice(Float32).new(vcount * attr_count)
+        vcount.times do |v|
+          base = v * attr_count
+          sources.each do |view, comps, _|
+            case comps
+            when 2
+              vec = view.read_vec2(v)
+              floats[base] = vec.x.to_f32
+              floats[base + 1] = vec.y.to_f32
+            when 3
+              vec = view.read_vec3(v)
+              floats[base] = vec.x.to_f32
+              floats[base + 1] = vec.y.to_f32
+              floats[base + 2] = vec.z.to_f32
+            when 4
+              vec = view.read_vec4(v)
+              floats[base] = vec.x.to_f32
+              floats[base + 1] = vec.y.to_f32
+              floats[base + 2] = vec.z.to_f32
+              floats[base + 3] = vec.w.to_f32
+            end
+            base += comps
+          end
+        end
+
+        {floats, weights, attr_count}
       end
 
       private def self.resolve_skip_material_indices(root : Schema::Root, globs : Array(String)) : Set(Int32)

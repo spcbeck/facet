@@ -90,6 +90,8 @@ module Facet
         run_lod(args[1..], stdout, stderr)
       when "collider"
         run_collider(args[1..], stdout, stderr)
+      when "cluster-lod"
+        run_cluster_lod(args[1..], stdout, stderr)
       when "instance"
         run_instance(args[1..], stdout, stderr)
       when "scene"

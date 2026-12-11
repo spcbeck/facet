@@ -714,6 +714,7 @@ module Facet
                 draco_skipped += 1
                 next
               end
+              next if Schema::Extensions.gaussian_splat_primitive?(prim)
               next unless prim.mode.nil? || prim.mode == 4
 
               pos_acc = prim.attributes["POSITION"]?

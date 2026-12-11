@@ -364,15 +364,20 @@ module Facet
       embed = false
       name : String? = nil
       max_verts = 64
+      resolution = 32
+      shell = false
+      solve = false
+      khr_physics = false
+      physics_mass : Float64? = nil
 
       cmd = CommandParser.new("collider", "Usage: facet collider <input.glb|gltf> -o <output.glb|gltf> [options]")
       cmd.add_output
-      cmd.parser.on("--mode MODE", "Collider mode: convex, trimesh, or box (default: convex)") { |v| mode = v }
-      cmd.parser.on("--ratio R", "Target triangle ratio for --mode trimesh (default: 0.15)") do |v|
+      cmd.parser.on("--mode MODE", "Collider mode: convex, trimesh, box, voxel, sphere, or capsule (default: convex)") { |v| mode = v }
+      cmd.parser.on("--ratio R", "Target triangle ratio for --mode trimesh/voxel (default: 0.15)") do |v|
         val = v.to_f64?
         (val && val > 0.0 && val <= 1.0 && val.finite?) ? (ratio = val) : cmd.fail("Invalid --ratio value: #{v}")
       end
-      cmd.parser.on("--error E", "Max error threshold for --mode trimesh (default: 0.05)") do |v|
+      cmd.parser.on("--error E", "Max error threshold for --mode trimesh/voxel (default: 0.05)") do |v|
         val = v.to_f64?
         (val && val >= 0.0 && val.finite?) ? (error = val) : cmd.fail("Invalid --error value: #{v}")
       end
@@ -381,6 +386,22 @@ module Facet
       cmd.parser.on("--max-verts N", "Max hull vertices for --mode convex (default: 64)") do |v|
         val = v.to_i32?
         (val && val >= 4) ? (max_verts = val) : cmd.fail("Invalid --max-verts value: #{v}")
+      end
+      cmd.parser.on("--resolution N", "Voxel grid resolution 4..256 for --mode voxel (default: 32)") do |v|
+        val = v.to_i32?
+        (val && val >= 4 && val <= 256) ? (resolution = val) : cmd.fail("Invalid --resolution value: #{v} (expected 4..256)")
+      end
+      cmd.parser.on("--shell", "Generate a two-sided shell for --mode voxel") { shell = true }
+      cmd.parser.on("--solve", "Fit voxel output positions closely to source surface for --mode voxel") { solve = true }
+      cmd.parser.on("--khr-physics", "Emit KHR_physics_rigid_bodies and KHR_implicit_shapes extensions") { khr_physics = true }
+      cmd.parser.on("--mass M", "Rigid body mass in kg for --khr-physics (implies --khr-physics)") do |v|
+        val = v.to_f64?
+        if val && val > 0.0 && val.finite?
+          physics_mass = val
+          khr_physics = true
+        else
+          cmd.fail("Invalid --mass value: #{v}")
+        end
       end
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
@@ -394,7 +415,19 @@ module Facet
         return 2
       end
 
-      opts = Transforms::ColliderOptions.new(mode: mode, ratio: ratio, error: error, embed: embed, name: name, max_verts: max_verts)
+      opts = Transforms::ColliderOptions.new(
+        mode: mode,
+        ratio: ratio,
+        error: error,
+        embed: embed,
+        name: name,
+        max_verts: max_verts,
+        resolution: resolution,
+        shell: shell,
+        solve: solve,
+        khr_physics: khr_physics,
+        physics_mass: physics_mass
+      )
       rep = Facet.collider(positional[0], dest, opts)
       if cmd.json_mode?
         stdout.puts rep.to_json
@@ -405,6 +438,60 @@ module Facet
       0
     rescue ex : Facet::Error
       emit_error(ex.message || "collider failed", cmd.try(&.json_mode?) == true, stdout, stderr)
+      1
+    end
+
+    private def self.run_cluster_lod(args : Array(String), stdout : IO, stderr : IO) : Int32
+      max_vertices = 64
+      max_triangles = 128
+      partition_size = 16
+      out_bin : String? = nil
+
+      cmd = CommandParser.new("cluster-lod", "Usage: facet cluster-lod <input.glb|gltf> [options]")
+      cmd.parser.on("--max-vertices N", "Max vertices per cluster in 3..256 (default: 64)") do |v|
+        val = v.to_i32?
+        (val && val >= 3 && val <= 256) ? (max_vertices = val) : cmd.fail("Invalid --max-vertices value: #{v} (expected 3..256)")
+      end
+      cmd.parser.on("--max-triangles N", "Max triangles per cluster in 4..256 (default: 128)") do |v|
+        val = v.to_i32?
+        (val && val >= 4 && val <= 256) ? (max_triangles = val) : cmd.fail("Invalid --max-triangles value: #{v} (expected 4..256)")
+      end
+      cmd.parser.on("--partition-size N", "Target clusters per partition group in 2..128 (default: 16)") do |v|
+        val = v.to_i32?
+        (val && val >= 2 && val <= 128) ? (partition_size = val) : cmd.fail("Invalid --partition-size value: #{v} (expected 2..128)")
+      end
+      cmd.parser.on("--out-bin PATH", "Write packed binary cluster/meshlet DAG payload to PATH") { |v| out_bin = v }
+      cmd.add_json
+      if code = cmd.parse(args, stdout, stderr)
+        return code
+      end
+
+      positional = cmd.positional
+      if positional.size != 1
+        stderr.puts "Usage: facet cluster-lod <input.glb|gltf> [options]"
+        return 2
+      end
+
+      opts = Transforms::ClusterLodOptions.new(
+        max_vertices: max_vertices,
+        max_triangles: max_triangles,
+        partition_size: partition_size,
+        out_bin: out_bin
+      )
+      rep = Facet.cluster_lod(positional[0], opts)
+      if cmd.json_mode?
+        stdout.puts rep.to_json
+      else
+        stdout.puts "Cluster LOD hierarchy for #{positional[0]}:"
+        stdout.puts "  Meshes: #{rep.meshes_processed}  Groups: #{rep.total_groups}  Clusters: #{rep.total_clusters}  Max depth: #{rep.max_depth}"
+        stdout.puts "  Avg tris/cluster: #{rep.avg_triangles_per_cluster}  Meshlet payload: #{format_bytes(rep.total_meshlet_bytes)}"
+        if bpath = rep.bin_path
+          stdout.puts "  Wrote binary archive: #{bpath} (#{format_bytes(rep.bin_bytes)})"
+        end
+      end
+      0
+    rescue ex : Facet::Error
+      emit_error(ex.message || "cluster-lod failed", cmd.try(&.json_mode?) == true, stdout, stderr)
       1
     end
 

@@ -344,7 +344,7 @@ describe "Hardening, diagnostics, and thin-area coverage" do
     tri_rep.mode.should eq("trimesh")
 
     expect_raises(Facet::ValidationError) do
-      Facet::Transforms::Collider.apply(cube.deep_clone, Facet::Transforms::ColliderOptions.new(mode: "sphere"))
+      Facet::Transforms::Collider.apply(cube.deep_clone, Facet::Transforms::ColliderOptions.new(mode: "pyramid"))
     end
 
     # GPU Instancing: 3 identical crates + 1 preserved node
@@ -403,6 +403,8 @@ describe "Hardening, diagnostics, and thin-area coverage" do
 
     norm_root = Facet::Schema::Root.new(
       asset: Facet::Schema::Asset.new(version: "2.0"),
+      extensions_used: ["KHR_mesh_quantization"],
+      extensions_required: ["KHR_mesh_quantization"],
       scene: 0,
       scenes: [Facet::Schema::Scene.new(nodes: [0])],
       nodes: [Facet::Schema::Node.new(name: "NormMesh", mesh: 0)],

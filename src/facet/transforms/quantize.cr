@@ -82,6 +82,7 @@ module Facet
               draco_skipped += 1
               next
             end
+            next if Schema::Extensions.gaussian_splat_primitive?(prim)
 
             if options.quantize_normals?
               if n_idx = prim.attributes["NORMAL"]?
@@ -169,7 +170,7 @@ module Facet
           next if mesh.primitives.empty?
           has_morphs = mesh.primitives.any? { |p| (t = p.targets) && !t.empty? }
           next if has_morphs
-          next if mesh.primitives.any? { |p| Schema::Extensions.draco_primitive?(p) }
+          next if mesh.primitives.any? { |p| Schema::Extensions.draco_primitive?(p) || Schema::Extensions.gaussian_splat_primitive?(p) }
 
           n_list = mesh_to_nodes[m_idx]?
           next if n_list.nil? || n_list.empty?

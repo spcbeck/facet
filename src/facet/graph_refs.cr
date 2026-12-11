@@ -61,6 +61,13 @@ module Facet
             r.skins << s_idx if s_idx >= 0 && s_idx < skins.size
           end
           collect_node_extension_accessors(node.extensions, r.accessors, accessors.size)
+          collect_node_extension_meshes(node.extensions, r.meshes, meshes.size)
+          collect_node_extension_nodes(node.extensions, nodes.size).each do |ref_n|
+            unless r.nodes.includes?(ref_n)
+              r.nodes << ref_n
+              queue << ref_n
+            end
+          end
           if children = node.children
             children.each do |child_idx|
               if child_idx >= 0 && child_idx < nodes.size && !r.nodes.includes?(child_idx)
@@ -334,6 +341,24 @@ module Facet
             out_set << bv if bv >= 0
           end
         end
+        Schema::Extensions::SPZ_EXTENSIONS.each do |spz_ext|
+          if spz = ext[spz_ext]?.try(&.as_h?)
+            if bv = spz["bufferView"]?.try(&.as_i?)
+              out_set << bv if bv >= 0
+            end
+          end
+        end
+        if gs = ext[Schema::Extensions::KHR_GAUSSIAN_SPLATTING]?.try(&.as_h?)
+          if nested = gs["extensions"]?.try(&.as_h?)
+            Schema::Extensions::SPZ_EXTENSIONS.each do |spz_ext|
+              if spz = nested[spz_ext]?.try(&.as_h?)
+                if bv = spz["bufferView"]?.try(&.as_i?)
+                  out_set << bv if bv >= 0
+                end
+              end
+            end
+          end
+        end
       end
 
       def self.remap_primitive_extension_buffer_views(
@@ -350,6 +375,135 @@ module Facet
             end
           end
         end
+        Schema::Extensions::SPZ_EXTENSIONS.each do |spz_ext|
+          if spz = ext[spz_ext]?.try(&.as_h?)
+            if bv = spz["bufferView"]?.try(&.as_i?)
+              if mapped = remap[bv]?
+                new_spz = spz.dup
+                new_spz["bufferView"] = JSON::Any.new(mapped.to_i64)
+                ext[spz_ext] = JSON::Any.new(new_spz)
+              end
+            end
+          end
+        end
+        if gs = ext[Schema::Extensions::KHR_GAUSSIAN_SPLATTING]?.try(&.as_h?)
+          if nested = gs["extensions"]?.try(&.as_h?)
+            new_nested = nested.dup
+            mutated = false
+            Schema::Extensions::SPZ_EXTENSIONS.each do |spz_ext|
+              if spz = nested[spz_ext]?.try(&.as_h?)
+                if bv = spz["bufferView"]?.try(&.as_i?)
+                  if mapped = remap[bv]?
+                    new_spz = spz.dup
+                    new_spz["bufferView"] = JSON::Any.new(mapped.to_i64)
+                    new_nested[spz_ext] = JSON::Any.new(new_spz)
+                    mutated = true
+                  end
+                end
+              end
+            end
+            if mutated
+              new_gs = gs.dup
+              new_gs["extensions"] = JSON::Any.new(new_nested)
+              ext[Schema::Extensions::KHR_GAUSSIAN_SPLATTING] = JSON::Any.new(new_gs)
+            end
+          end
+        end
+      end
+
+      def self.collect_node_extension_meshes(
+        ext : Hash(String, JSON::Any)?,
+        out_set : Set(Int32),
+        max_count : Int32,
+      ) : Nil
+        return unless ext
+        if rb = ext[Schema::Extensions::KHR_PHYSICS_RIGID_BODIES]?.try(&.as_h?)
+          {"collider", "trigger"}.each do |role|
+            next unless sub = rb[role]?.try(&.as_h?)
+            if m_idx = sub["mesh"]?.try(&.as_i?)
+              out_set << m_idx if m_idx >= 0 && m_idx < max_count
+            end
+            if geom = sub["geometry"]?.try(&.as_h?)
+              if m_idx = geom["mesh"]?.try(&.as_i?)
+                out_set << m_idx if m_idx >= 0 && m_idx < max_count
+              end
+            end
+          end
+        end
+      end
+
+      def self.collect_node_extension_nodes(
+        ext : Hash(String, JSON::Any)?,
+        max_count : Int32,
+      ) : Array(Int32)
+        out_list = [] of Int32
+        return out_list unless ext
+        if rb = ext[Schema::Extensions::KHR_PHYSICS_RIGID_BODIES]?.try(&.as_h?)
+          {"collider", "trigger"}.each do |role|
+            next unless sub = rb[role]?.try(&.as_h?)
+            if geom = sub["geometry"]?.try(&.as_h?)
+              if n_idx = geom["node"]?.try(&.as_i?)
+                out_list << n_idx if n_idx >= 0 && n_idx < max_count
+              end
+            end
+          end
+        end
+        out_list
+      end
+
+      def self.remap_node_extension_meshes(
+        ext : Hash(String, JSON::Any)?,
+        remap : Hash(Int32, Int32),
+      ) : Nil
+        remap_physics_geom_field(ext, "mesh", remap)
+      end
+
+      def self.remap_node_extension_nodes(
+        ext : Hash(String, JSON::Any)?,
+        remap : Hash(Int32, Int32),
+      ) : Nil
+        remap_physics_geom_field(ext, "node", remap)
+      end
+
+      private def self.remap_physics_geom_field(
+        ext : Hash(String, JSON::Any)?,
+        field : String,
+        remap : Hash(Int32, Int32),
+      ) : Nil
+        return unless ext
+        rb = ext[Schema::Extensions::KHR_PHYSICS_RIGID_BODIES]?.try(&.as_h?)
+        return unless rb
+        new_rb = rb.dup
+        changed = false
+        {"collider", "trigger"}.each do |role|
+          sub = rb[role]?.try(&.as_h?)
+          next unless sub
+          new_sub = sub.dup
+          sub_changed = false
+          if field == "mesh"
+            if m_idx = sub["mesh"]?.try(&.as_i?)
+              if mapped = remap[m_idx]?
+                new_sub["mesh"] = JSON::Any.new(mapped.to_i64)
+                sub_changed = true
+              end
+            end
+          end
+          if geom = sub["geometry"]?.try(&.as_h?)
+            if idx = geom[field]?.try(&.as_i?)
+              if mapped = remap[idx]?
+                new_geom = geom.dup
+                new_geom[field] = JSON::Any.new(mapped.to_i64)
+                new_sub["geometry"] = JSON::Any.new(new_geom)
+                sub_changed = true
+              end
+            end
+          end
+          if sub_changed
+            new_rb[role] = JSON::Any.new(new_sub)
+            changed = true
+          end
+        end
+        ext[Schema::Extensions::KHR_PHYSICS_RIGID_BODIES] = JSON::Any.new(new_rb) if changed
       end
 
       def self.remap_tex_info(info : Schema::TextureRef?, tex_map : Hash(Int32, Int32)) : Nil

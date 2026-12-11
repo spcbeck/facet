@@ -8,13 +8,15 @@ module Facet
       getter? quantize_positions : Bool
       getter level : Int32
       getter? filter_oct : Bool
+      getter? reorder : Bool
 
       def initialize(
         @quantize : Bool = true,
         @position_bits : Int32 = 14,
         @quantize_positions : Bool = true,
-        @level : Int32 = 2,
+        @level : Int32 = 3,
         @filter_oct : Bool = true,
+        @reorder : Bool = true,
       )
       end
     end
@@ -52,6 +54,7 @@ module Facet
         end
 
         Prune.apply(doc)
+        Reorder.apply(doc) if options.reorder?
 
         geom_before = DocumentMetrics.geometry_bytes(doc)
         bytes_before = GraphRefs.document_payload_bytes(doc)
@@ -93,6 +96,7 @@ module Facet
               draco_skipped += 1
               next
             end
+            next if Schema::Extensions.gaussian_splat_primitive?(prim)
             prim.attributes.each do |attr_name, acc_idx|
               vert_attr_names[acc_idx] ||= attr_name
             end

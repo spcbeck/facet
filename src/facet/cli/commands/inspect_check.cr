@@ -75,6 +75,9 @@ module Facet
       max_texel_density : Float64? = nil
       check_non_manifold = false
       include_metrics = false
+      max_splats : Int64? = nil
+      forbid_uncompressed_splats = false
+      require_physics_collider = false
       config_path : String? = nil
       cache_dir : String? = nil
       cli_set = Set(String).new
@@ -282,6 +285,20 @@ module Facet
         include_metrics = true
         cli_set << "include_metrics"
       end
+      cmd.parser.on("--max-splats N", "Fail if Gaussian splat count exceeds N (supports k/m suffix)") do |v|
+        max_splats = Checker.parse_count(v)
+        cli_set << "max_splats"
+      rescue ex : ArgumentError
+        cmd.fail(ex.message || "Invalid --max-splats value: #{v}")
+      end
+      cmd.parser.on("--forbid-uncompressed-splats", "Fail if any Gaussian splat primitive lacks SPZ compression") do
+        forbid_uncompressed_splats = true
+        cli_set << "forbid_uncompressed_splats"
+      end
+      cmd.parser.on("--require-physics-collider", "Fail if no KHR_physics_rigid_bodies collider/trigger is present") do
+        require_physics_collider = true
+        cli_set << "require_physics_collider"
+      end
       cmd.parser.on("--config PATH", "JSON budget manifest with per-glob rules") { |v| config_path = v }
       cmd.parser.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
       cmd.add_jobs("Parallel worker count for batch mode (default: CPU count)")
@@ -326,7 +343,10 @@ module Facet
         min_texel_density: min_texel_density,
         max_texel_density: max_texel_density,
         check_non_manifold: check_non_manifold,
-        include_metrics: include_metrics
+        include_metrics: include_metrics,
+        max_splats: max_splats,
+        forbid_uncompressed_splats: forbid_uncompressed_splats,
+        require_physics_collider: require_physics_collider
       )
 
       budget_cfg = config_path.try { |path| BudgetConfig.load(path) }

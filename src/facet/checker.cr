@@ -34,6 +34,9 @@ module Facet
       getter max_texel_density : Float64?
       getter? check_non_manifold : Bool
       getter? include_metrics : Bool
+      getter max_splats : Int64?
+      getter? forbid_uncompressed_splats : Bool
+      getter? require_physics_collider : Bool
 
       def initialize(
         @max_triangles : Int64? = nil,
@@ -65,6 +68,9 @@ module Facet
         @max_texel_density : Float64? = nil,
         @check_non_manifold : Bool = false,
         @include_metrics : Bool = false,
+        @max_splats : Int64? = nil,
+        @forbid_uncompressed_splats : Bool = false,
+        @require_physics_collider : Bool = false,
       )
       end
 
@@ -77,7 +83,7 @@ module Facet
           @check_uv_bounds, @min_uv_utilization, @check_degenerate_tris,
           @check_textures, @check_normal_maps, @min_texture_std,
           @max_uv_overlap, @min_texel_density, @max_texel_density, @check_non_manifold,
-          @include_metrics,
+          @include_metrics, @max_splats, @forbid_uncompressed_splats, @require_physics_collider,
         }.to_s
       end
     end
@@ -219,15 +225,21 @@ module Facet
       root = doc.root
 
       validate_asset(root, issues)
+      validate_unexpected_properties(root, issues)
       validate_missing_resources(doc, issues)
       validate_extensions(root, issues)
+      validate_extensions_spec(root, issues)
       validate_buffers(doc, issues)
       validate_buffer_views(root, issues)
       validate_accessors(root, issues)
       validate_meshes(root, issues)
+      validate_primitives_spec(root, issues)
       validate_nodes_and_scenes(root, issues)
+      validate_nodes_spec(root, issues)
       validate_materials_textures_images(doc, issues)
+      validate_materials_samplers_cameras_spec(root, issues)
       validate_animations_and_skins(root, issues)
+      validate_animations_and_skins_spec(root, issues)
       validate_deep_data(doc, issues) if config.deep?
 
       report = compute_report_if_needed(doc, config)
@@ -299,7 +311,8 @@ module Facet
                     !config.max_draw_calls.nil? || !config.max_texture_size.nil? ||
                     !config.max_file_size.nil? || config.require_pow2? ||
                     !config.target_length.nil? || config.check_animation_overlaps? ||
-                    config.include_metrics?
+                    config.include_metrics? || !config.max_splats.nil? ||
+                    config.forbid_uncompressed_splats? || config.require_physics_collider?
       return unless need_report
       Inspector.inspect(doc)
     end

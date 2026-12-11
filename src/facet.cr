@@ -30,6 +30,8 @@ require "./facet/transforms/atlas"
 require "./facet/transforms/anim"
 require "./facet/transforms/tangents"
 require "./facet/transforms/simplify"
+require "./facet/transforms/remesh"
+require "./facet/transforms/cluster_lod"
 require "./facet/transforms/reorder"
 require "./facet/transforms/quantize"
 require "./facet/transforms/meshopt_compress"
@@ -398,7 +400,7 @@ module Facet
     report
   end
 
-  # Generates a convex hull, simplified trimesh, or bounding-box collider for an asset.
+  # Generates a convex hull, simplified trimesh, bounding-box, or voxel-remeshed collider for an asset.
   def self.collider(
     input_path : String,
     output_path : String,
@@ -408,6 +410,27 @@ module Facet
     report = Transforms::Collider.apply(doc, options)
     Packer.save_document(doc, output_path)
     report
+  end
+
+  # Voxel-remeshes static triangle meshes via meshoptimizer.
+  def self.remesh(
+    input_path : String,
+    output_path : String,
+    options : Transforms::RemeshOptions = Transforms::RemeshOptions.new,
+  ) : Transforms::RemeshReport
+    doc = Document.load(input_path, strict: true)
+    report = Transforms::Remesh.apply(doc, options)
+    Packer.save_document(doc, output_path)
+    report
+  end
+
+  # Builds a continuous cluster LOD DAG hierarchy via meshoptimizer's clusterlod.h.
+  def self.cluster_lod(
+    input_path : String,
+    options : Transforms::ClusterLodOptions = Transforms::ClusterLodOptions.new,
+  ) : Transforms::ClusterLodReport
+    doc = Document.load(input_path, strict: true)
+    Transforms::ClusterLod.apply(doc, options)
   end
 
   # Collapses identical static mesh nodes into `EXT_mesh_gpu_instancing`.

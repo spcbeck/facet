@@ -143,6 +143,12 @@ module Facet
       getter material_names : Array(String)
       getter byte_breakdown : ByteBreakdown
       getter mesh_metrics : MeshAnalyzer::MeshMetrics?
+      getter splats : Int64 = 0_i64
+      getter splat_primitives : Int32 = 0
+      getter compressed_splat_primitives : Int32 = 0
+      getter physics_rigid_bodies : Int32 = 0
+      getter physics_colliders : Int32 = 0
+      getter implicit_shapes : Int32 = 0
 
       def initialize(
         @file : String?,
@@ -177,6 +183,12 @@ module Facet
         @material_names : Array(String),
         @byte_breakdown : ByteBreakdown,
         @mesh_metrics : MeshAnalyzer::MeshMetrics? = nil,
+        @splats : Int64 = 0_i64,
+        @splat_primitives : Int32 = 0,
+        @compressed_splat_primitives : Int32 = 0,
+        @physics_rigid_bodies : Int32 = 0,
+        @physics_colliders : Int32 = 0,
+        @implicit_shapes : Int32 = 0,
       )
       end
     end
@@ -280,6 +292,8 @@ module Facet
       material_names = (root.materials || [] of Schema::Material).compact_map(&.name)
       animation_summaries = summarize_animations(doc)
       animation_overlaps = detect_animation_overlaps(root)
+      splats, splat_prims, compressed_splat_prims = Schema::Extensions.count_gaussian_splats(doc)
+      rb_nodes, phys_colliders, implicit_shapes = Schema::Extensions.count_physics_colliders(root)
 
       Report.new(
         file: doc.source_path,
@@ -313,7 +327,13 @@ module Facet
         node_names: node_names,
         material_names: material_names,
         byte_breakdown: breakdown,
-        mesh_metrics: mesh_metrics ? MeshAnalyzer.analyze(doc) : nil
+        mesh_metrics: mesh_metrics ? MeshAnalyzer.analyze(doc) : nil,
+        splats: splats,
+        splat_primitives: splat_prims,
+        compressed_splat_primitives: compressed_splat_prims,
+        physics_rigid_bodies: rb_nodes,
+        physics_colliders: phys_colliders,
+        implicit_shapes: implicit_shapes
       )
     end
 

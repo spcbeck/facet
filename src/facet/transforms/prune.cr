@@ -84,6 +84,8 @@ module Facet
               node.skin = skin_map[s]?
             end
             GraphRefs.remap_node_extension_accessors(node.extensions, acc_map)
+            GraphRefs.remap_node_extension_meshes(node.extensions, mesh_map)
+            GraphRefs.remap_node_extension_nodes(node.extensions, node_map)
           end
         end
 

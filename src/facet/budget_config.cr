@@ -36,6 +36,9 @@ module Facet
       property max_texel_density : Float64?
       property check_non_manifold : Bool?
       property include_metrics : Bool?
+      property max_splats : String | Int64?
+      property forbid_uncompressed_splats : Bool?
+      property require_physics_collider : Bool?
 
       def initialize(
         @match : String? = nil,
@@ -69,6 +72,9 @@ module Facet
         @max_texel_density : Float64? = nil,
         @check_non_manifold : Bool? = nil,
         @include_metrics : Bool? = nil,
+        @max_splats : String | Int64? = nil,
+        @forbid_uncompressed_splats : Bool? = nil,
+        @require_physics_collider : Bool? = nil,
       )
       end
     end
@@ -165,6 +171,9 @@ module Facet
       max_td = cli_set.includes?("max_texel_density") ? cli_overrides.max_texel_density : merged.max_texel_density
       chk_nm = cli_set.includes?("check_non_manifold") ? cli_overrides.check_non_manifold? : (merged.check_non_manifold == true)
       inc_metrics = cli_set.includes?("include_metrics") ? cli_overrides.include_metrics? : (merged.include_metrics == true || cli_overrides.include_metrics?)
+      max_splats = cli_set.includes?("max_splats") ? cli_overrides.max_splats : parse_count_opt(merged.max_splats)
+      forbid_uncomp_splats = cli_set.includes?("forbid_uncompressed_splats") ? cli_overrides.forbid_uncompressed_splats? : (merged.forbid_uncompressed_splats == true)
+      req_phys = cli_set.includes?("require_physics_collider") ? cli_overrides.require_physics_collider? : (merged.require_physics_collider == true)
 
       Checker::CheckConfig.new(
         max_triangles: max_tris,
@@ -195,7 +204,10 @@ module Facet
         min_texel_density: min_td,
         max_texel_density: max_td,
         check_non_manifold: chk_nm,
-        include_metrics: inc_metrics
+        include_metrics: inc_metrics,
+        max_splats: max_splats,
+        forbid_uncompressed_splats: forbid_uncomp_splats,
+        require_physics_collider: req_phys
       )
     end
 
@@ -234,6 +246,9 @@ module Facet
       dst.max_texel_density = src.max_texel_density unless src.max_texel_density.nil?
       dst.check_non_manifold = src.check_non_manifold unless src.check_non_manifold.nil?
       dst.include_metrics = src.include_metrics unless src.include_metrics.nil?
+      dst.max_splats = src.max_splats unless src.max_splats.nil?
+      dst.forbid_uncompressed_splats = src.forbid_uncompressed_splats unless src.forbid_uncompressed_splats.nil?
+      dst.require_physics_collider = src.require_physics_collider unless src.require_physics_collider.nil?
     end
 
     private def self.parse_node_prefixes_opt(val : Hash(String, Int32) | Array(String)?) : Hash(String, Int32)
