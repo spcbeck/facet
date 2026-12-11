@@ -1,10 +1,13 @@
+require "wait_group"
+
 module Facet
-  # Parallel task mapper that reuses a `Fiber::ExecutionContext::Parallel` worker pool under `-Dexecution_context`.
+  # Parallel task mapper that reuses a `Fiber::ExecutionContext::Parallel` worker pool
+  # when compiled with Crystal's default multi-threaded runtime (`-Dwithout_mt` disables it).
   module Parallel
     MAX_DEFAULT_JOBS = 12
-    {% if flag?(:execution_context) %}
+    {% unless flag?(:without_mt) %}
       @@pool : Fiber::ExecutionContext::Parallel? = nil
-      @@pool_mutex = Mutex.new
+      @@pool_mutex = Sync::Mutex.new
 
       private def self.acquire_pool(worker_count : Int32) : Fiber::ExecutionContext::Parallel
         @@pool_mutex.synchronize do
@@ -36,13 +39,13 @@ module Facet
       return [] of R if items.empty?
 
       worker_count = {jobs, items.size}.min
-      {% if flag?(:execution_context) %}
+      {% unless flag?(:without_mt) %}
         if worker_count > 1
           ctx = acquire_pool(worker_count)
           results = Array(Box(R)?).new(items.size, nil)
           errors = Array(Exception?).new(items.size, nil)
           next_idx = Atomic(Int32).new(0)
-          done = Channel(Nil).new(worker_count)
+          wg = WaitGroup.new(worker_count)
 
           worker_count.times do
             ctx.spawn do
@@ -57,12 +60,12 @@ module Facet
                   end
                 end
               ensure
-                done.send(nil)
+                wg.done
               end
             end
           end
 
-          worker_count.times { done.receive }
+          wg.wait
           errors.each { |err| raise err if err }
           return results.map { |box| box.not_nil!.value }
         end

@@ -6,15 +6,15 @@ A fast, native **glTF 2.0 / GLB** library and 3D asset pipeline CLI written in C
 
 ### Prebuilt binaries
 
-Prebuilt archives for Linux (`x86_64`) and macOS (`arm64`) are published on **GitHub Releases** for tagged `v*` versions.
+Prebuilt archives for Linux (`x86_64`, `arm64`) and macOS (`arm64`) are published on **GitHub Releases** for tagged `v*` versions.
 
 ### Build from source
 
-Build the vendored C/C++ static libraries (`ext/meshoptimizer`, `ext/imgproc`, and `ext/basisu` — with optional `libwebp` via `pkg-config`/Homebrew) once, then compile with `-Dexecution_context` for multi-core parallel batch execution (`--jobs N`):
+Build the vendored C/C++ static libraries (`ext/meshoptimizer`, `ext/imgproc`, and `ext/basisu` — with optional `libwebp` via `pkg-config`/Homebrew) once, then compile with Crystal `>= 1.22.0` (`--jobs N` multi-core parallel execution is enabled by default):
 
 ```sh
 sh ext/build_all.sh
-shards build --release -Dexecution_context
+shards build --release
 ```
 
 The standalone binary is placed at `bin/facet`.
@@ -194,3 +194,22 @@ puts "Triangles: #{report.triangles}, Draw calls: #{report.draw_calls}"
 check = Facet.check("model.glb", Facet::Checker::CheckConfig.new(max_triangles: 50_000_i64))
 abort "Budget failed" unless check.passed?
 ```
+
+## Benchmarks & Ecosystem Comparison
+
+Measured on macOS (`Darwin arm64`, 10 cores, `runs=5`, `warmup=2`, `batch=10`) against `@gltf-transform/cli` v4.5.1 (TypeScript/Node.js), `gltfpack` v1.3 (C++), `gltf_validator` 2.0.0-dev.3.10 (Dart), `gltf`+`meshopt` (Rust), `pygltflib` & `trimesh` (Python), headless `Blender` 5.3.0 (`bpy`), and ImageMagick:
+
+| Benchmark | `facet` | Competitor Baseline(s) |
+| :--- | :---: | :--- |
+| **Inspect Heavy** (`DragonAttenuation.glb`, 6.11 MiB) | **7.76 ms** | `rust (gltf)` 4.84 ms · `pygltflib` 54.95 ms · `trimesh` 103.66 ms · `gltf-transform` 228.21 ms · `Blender` 825.85 ms |
+| **Validate Heavy** (`DragonAttenuation.glb`) | **13.89 ms** (`--deep`) | `gltf_validator` 163.02 ms (**11.7× faster**) |
+| **Pack** `.gltf → .glb` (`DamagedHelmet`) | **10.75 ms** | `gltfpack` 10.68 ms · `gltf-transform` 220.03 ms · `trimesh` 316.48 ms · `Blender` 1374.12 ms |
+| **Simplify 50% Heavy** (`DragonAttenuation.glb`) | **114.73 ms** (`2.76 MiB`) | `gltfpack` 84.64 ms (`2.67 MiB`) · `gltf-transform` 299.65 ms (`3.93 MiB`) · `Blender` 1749.83 ms (`4.05 MiB`) |
+| **Meshopt Compress** (`DragonAttenuation.glb`) | **106.42 ms** (`1.71 MiB`) | `gltf-transform` 306.94 ms (`1.80 MiB`, **2.9× faster**) · `gltfpack` 45.72 ms (`1.52 MiB`) |
+| **20-GLB Dir Validate** (~100 MiB) | **27.81 ms** | `gltf_validator` (multi-core) 850.83 ms (**30.6× faster**) |
+| **20-GLB Dir Optimize** (~100 MiB) | **435.61 ms** | `gltf-transform` parallel (P=10) 3693.19 ms (**8.5× faster**) / seq 10114.06 ms (**23.2× faster**) |
+| **Visual QA SSIM Diff** (1024px PNG) | **1275.58 ms** (`811.3 KiB`) | `magick compare` 1382.97 ms (`919.6 KiB`, **1.08× faster**) |
+| **Install Footprint** | **8.65 MiB** (single binary) | `@gltf-transform/cli` 43.11 MiB · Python venv 40.22 MiB · `gt`+`val`+`gp` combined 51.62 MiB |
+
+* Every `facet` transformation output (`pack`, `unpack`, `prune`, `dedup`, `normalize`, `resize`, `webp`, `weld`, `optimize`, `simplify`, `compress`, `join`, `tangents`, `collider`, `scene`) is verified against Khronos `gltf_validator` with **`0` spec errors**.
+* See [`bench/COMPARISON.md`](bench/COMPARISON.md) for the full 9-tool feature matrix and all 23 benchmark tables, and [`bench/README.md`](bench/README.md) to reproduce locally (`./bench/setup.sh` && `./bench/run.py`).

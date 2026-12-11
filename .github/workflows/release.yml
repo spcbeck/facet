@@ -17,6 +17,8 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
           - os: macos-latest
             target: darwin-arm64
     runs-on: ${{ matrix.os }}
@@ -39,12 +41,12 @@ jobs:
       - name: Build C/C++ native extensions
         run: sh ext/build_all.sh
 
-      - name: Run specs with execution_context
-        run: crystal spec -Dexecution_context
+      - name: Run specs
+        run: crystal spec
 
       - name: Build release binary
         run: |
-          shards build --release -Dexecution_context
+          shards build --release
           ./bin/facet --version
 
       - name: Package release archive
