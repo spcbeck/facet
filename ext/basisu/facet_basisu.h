@@ -13,6 +13,25 @@ extern "C" {
 #define FACET_BASISU_EXPORT
 #endif
 
+#define FACET_BASISU_MODE_ETC1S 0
+#define FACET_BASISU_MODE_UASTC_LDR_4X4 1
+#define FACET_BASISU_MODE_XUASTC_LDR_4X4 2
+#define FACET_BASISU_MODE_XUASTC_LDR_5X4 3
+#define FACET_BASISU_MODE_XUASTC_LDR_5X5 4
+#define FACET_BASISU_MODE_XUASTC_LDR_6X5 5
+#define FACET_BASISU_MODE_XUASTC_LDR_6X6 6
+#define FACET_BASISU_MODE_XUASTC_LDR_8X5 7
+#define FACET_BASISU_MODE_XUASTC_LDR_8X6 8
+#define FACET_BASISU_MODE_XUASTC_LDR_10X5 9
+#define FACET_BASISU_MODE_XUASTC_LDR_10X6 10
+#define FACET_BASISU_MODE_XUASTC_LDR_8X8 11
+#define FACET_BASISU_MODE_XUASTC_LDR_10X8 12
+#define FACET_BASISU_MODE_XUASTC_LDR_10X10 13
+#define FACET_BASISU_MODE_XUASTC_LDR_12X10 14
+#define FACET_BASISU_MODE_XUASTC_LDR_12X12 15
+#define FACET_BASISU_MODE_UASTC_HDR_4X4 20
+#define FACET_BASISU_MODE_UASTC_HDR_6X6I 21
+
 FACET_BASISU_EXPORT int facet_basisu_available(void);
 
 FACET_BASISU_EXPORT unsigned char* facet_basisu_encode_ktx2(
@@ -22,6 +41,34 @@ FACET_BASISU_EXPORT unsigned char* facet_basisu_encode_ktx2(
     int is_uastc,
     int is_srgb,
     int quality,
+    int gen_mips,
+    int threads,
+    size_t* out_len
+);
+
+FACET_BASISU_EXPORT unsigned char* facet_basisu_encode_ktx2_ex(
+    const unsigned char* rgba,
+    int w,
+    int h,
+    int mode,
+    int is_srgb,
+    int quality,
+    int effort,
+    int gen_mips,
+    int rdo,
+    int threads,
+    size_t* out_len
+);
+
+FACET_BASISU_EXPORT unsigned char* facet_basisu_encode_ktx2_hdr(
+    const float* const* level_face_rgba,
+    const int* level_widths,
+    const int* level_heights,
+    int num_levels,
+    int num_faces,
+    int mode,
+    int quality,
+    int effort,
     int gen_mips,
     int threads,
     size_t* out_len

@@ -48,6 +48,7 @@ module Facet
       getter protect_prefixes : Array(String)
       getter output_dir : String?
       getter jobs : Int32?
+      getter remesh_resolution : Int32?
 
       def initialize(
         @tiers : Array(LodTierSpec) = [LodTierSpec.new(0.5), LodTierSpec.new(0.25)],
@@ -81,6 +82,7 @@ module Facet
         @protect_prefixes : Array(String) = [] of String,
         @output_dir : String? = nil,
         @jobs : Int32? = nil,
+        @remesh_resolution : Int32? = nil,
       )
       end
     end
@@ -228,7 +230,8 @@ module Facet
                              skip_materials: options.skip_materials,
                              protect_prefixes: options.protect_prefixes,
                              output_dir: default_dir,
-                             jobs: options.jobs
+                             jobs: options.jobs,
+                             remesh_resolution: options.remesh_resolution
                            )
                          end
         generate(src_doc, stem, ext, effective_opts, input_label: input_path, input_bytes: input_bytes, jobs_override: jobs_override)
@@ -248,6 +251,11 @@ module Facet
         end
         if options.error < 0.0 || !options.error.finite?
           raise ValidationError.new("LOD error tolerance must be >= 0.0 (got #{options.error})")
+        end
+        if r_res = options.remesh_resolution
+          if r_res < 4 || r_res > 256
+            raise ValidationError.new("LOD remesh_resolution must be in 4..256 (got #{r_res})")
+          end
         end
         options.tiers.each_with_index do |tier_spec, idx|
           unless tier_spec.ratio.finite? && tier_spec.ratio > 0.0 && tier_spec.ratio <= 1.0
@@ -282,6 +290,17 @@ module Facet
                 preserve_markers: options.preserve_markers,
                 preserve_materials: (options.preserve_materials + options.skip_materials).uniq,
                 merge_identical_anims: options.merge_identical_anims?
+              )
+            )
+          end
+
+          if r_res = options.remesh_resolution
+            Remesh.apply(
+              doc,
+              RemeshOptions.new(
+                resolution: r_res,
+                skip_materials: options.skip_materials,
+                protect_prefixes: options.protect_prefixes
               )
             )
           end

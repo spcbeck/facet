@@ -51,6 +51,7 @@ module Facet
       lod_error = 0.01
       lod_lock_border = false
       lod_output_dir : String? = nil
+      lod_remesh_resolution : Int32? = nil
 
       expanded_args = [] of String
       args.each do |arg|
@@ -171,7 +172,7 @@ module Facet
       cmd.parser.on("--pow2", "Floor texture dimensions to power-of-two") { pow2 = true; cli_set << "pow2" }
       cmd.parser.on("--lossless", "Encode WebP textures losslessly") { lossless = true; cli_set << "lossless" }
       cmd.parser.on("--lossless-data", "Encode normal/ORM textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
-      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
+      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s, xuastc[_WxH] (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
       cmd.parser.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
         val = v.to_i32?
         if val && val > 0
@@ -239,6 +240,15 @@ module Facet
       end
       cmd.parser.on("--lod-lock-border", "Lock topological mesh borders for emitted LODs") { lod_lock_border = true; cli_set << "lod_lock_border" }
       cmd.parser.on("--lod-output-dir DIR", "Directory for emitted _lodN files (default: beside output)") { |v| lod_output_dir = v; cli_set << "lod_output_dir" }
+      cmd.parser.on("--lod-remesh-resolution N", "Optional voxel remesh grid resolution (4..256) before simplifying emitted LODs") do |v|
+        val = v.to_i32?
+        if val && val >= 4 && val <= 256
+          lod_remesh_resolution = val
+          cli_set << "lod_remesh_resolution"
+        else
+          cmd.fail("Invalid --lod-remesh-resolution value: #{v} (expected 4..256)")
+        end
+      end
       cmd.parser.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
       cmd.add_jobs("Parallel worker count for directory batch mode (default: CPU count)")
       cmd.add_json
@@ -301,7 +311,8 @@ module Facet
         lod_lock_border: lod_lock_border,
         lod_skip_materials: simplify_skip_materials,
         lod_protect_prefixes: simplify_protect_prefixes,
-        lod_output_dir: lod_output_dir
+        lod_output_dir: lod_output_dir,
+        lod_remesh_resolution: lod_remesh_resolution
       )
 
       pipe_cfg = config_path.try { |path| PipelineConfig.load(path) }
@@ -388,6 +399,7 @@ module Facet
       compress = false
       skip_materials = [] of String
       protect_prefixes = [] of String
+      remesh_resolution : Int32? = nil
 
       cmd = CommandParser.new("lod", "Usage: facet lod <input...> [options]")
       cmd.parser.on("-o DIR", "--output-dir=DIR", "Output directory for _lodN files (default: same directory as input)") { |v| output_dir = v }
@@ -433,7 +445,7 @@ module Facet
       cmd.parser.on("--pow2", "Floor texture dimensions to power-of-two") { pow2 = true; cli_set << "pow2" }
       cmd.parser.on("--lossless", "Encode WebP textures losslessly") { lossless = true; cli_set << "lossless" }
       cmd.parser.on("--lossless-data", "Encode normal/ORM textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
-      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
+      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s, xuastc[_WxH] (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
       cmd.parser.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
         val = v.to_i32?
         if val && val > 0
@@ -489,6 +501,15 @@ module Facet
         protect_prefixes << v unless v.empty?
         cli_set << "protect_prefixes"
       end
+      cmd.parser.on("--remesh-resolution N", "Optional voxel remesh grid resolution (4..256) before simplification") do |v|
+        val = v.to_i32?
+        if val && val >= 4 && val <= 256
+          remesh_resolution = val
+          cli_set << "remesh_resolution"
+        else
+          cmd.fail("Invalid --remesh-resolution value: #{v} (expected 4..256)")
+        end
+      end
       cmd.add_jobs("Parallel worker count for batch mode (default: CPU count)")
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
@@ -529,7 +550,8 @@ module Facet
         compress: compress,
         skip_materials: skip_materials,
         protect_prefixes: protect_prefixes,
-        output_dir: output_dir
+        output_dir: output_dir,
+        remesh_resolution: remesh_resolution
       )
       pipe_cfg = config_path.try { |path| PipelineConfig.load(path) }
 

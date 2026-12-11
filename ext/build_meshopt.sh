@@ -22,12 +22,12 @@ fi
 
 rm -f ./*.o ./libmeshoptimizer.a
 
-SRCS="allocator.cpp indexgenerator.cpp simplifier.cpp vcacheoptimizer.cpp overdrawoptimizer.cpp vfetchoptimizer.cpp vertexcodec.cpp indexcodec.cpp vertexfilter.cpp quantization.cpp"
+SRCS="allocator.cpp indexgenerator.cpp simplifier.cpp vcacheoptimizer.cpp overdrawoptimizer.cpp vfetchoptimizer.cpp vertexcodec.cpp indexcodec.cpp vertexfilter.cpp quantization.cpp remesher.cpp clusterizer.cpp partition.cpp meshletutils.cpp spatialorder.cpp facet_clusterlod.cpp"
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
 printf '%s\n' $SRCS | xargs -n 1 -P "$JOBS" sh -c '
   f="$1"
   obj="${f%.cpp}.o"
-  exec '"$CXX"' -O3 -std=c++11 -fPIC -c "$f" -o "$obj"
+  exec '"$CXX"' -O3 -std=c++17 -fPIC -c "$f" -o "$obj"
 ' sh
 
 OBJS=""

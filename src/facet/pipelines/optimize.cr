@@ -58,6 +58,7 @@ module Facet
       getter lod_skip_materials : Array(String)
       getter lod_protect_prefixes : Array(String)
       getter lod_output_dir : String?
+      getter lod_remesh_resolution : Int32?
       getter jobs : Int32?
 
       def initialize(
@@ -116,6 +117,7 @@ module Facet
         @lod_skip_materials : Array(String) = [] of String,
         @lod_protect_prefixes : Array(String) = [] of String,
         @lod_output_dir : String? = nil,
+        @lod_remesh_resolution : Int32? = nil,
         @jobs : Int32? = nil,
       )
       end
@@ -136,7 +138,7 @@ module Facet
           @quantize, @compress, @emit_lods, @lod_tiers, @lod_error, @lod_lock_border,
           @lod_join, @lod_preserve_prefixes, @lod_preserve_globs, @lod_preserve_markers,
           @lod_preserve_materials, @lod_merge_identical_anims, @lod_skip_materials,
-          @lod_protect_prefixes, @lod_output_dir,
+          @lod_protect_prefixes, @lod_output_dir, @lod_remesh_resolution,
         }.to_s
       end
     end
@@ -334,7 +336,8 @@ module Facet
             skip_materials: skip_mats,
             protect_prefixes: prot_prefs,
             output_dir: lod_dir,
-            jobs: options.jobs
+            jobs: options.jobs,
+            remesh_resolution: options.lod_remesh_resolution
           )
           lod_rep = Lod.generate(lod_doc, stem, ext, lod_opts, input_label: output_path, input_bytes: output_bytes, jobs_override: jobs_override)
         end

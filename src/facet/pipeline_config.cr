@@ -58,6 +58,7 @@ module Facet
       property lod_skip_materials : Array(String)?
       property lod_protect_prefixes : Array(String)?
       property lod_output_dir : String?
+      property lod_remesh_resolution : Int32?
 
       def initialize(
         @match : String? = nil,
@@ -113,6 +114,7 @@ module Facet
         @lod_skip_materials : Array(String)? = nil,
         @lod_protect_prefixes : Array(String)? = nil,
         @lod_output_dir : String? = nil,
+        @lod_remesh_resolution : Int32? = nil,
       )
       end
     end
@@ -244,6 +246,7 @@ module Facet
       lod_skip_mats = cli_set.includes?("skip_materials") ? cli_overrides.lod_skip_materials : (merged.lod_skip_materials || simp_skip_mats)
       lod_prot_prefs = cli_set.includes?("protect_prefixes") ? cli_overrides.lod_protect_prefixes : (merged.lod_protect_prefixes || simp_prot_prefs)
       lod_out_dir = cli_set.includes?("lod_output_dir") ? cli_overrides.lod_output_dir : (merged.lod_output_dir || cli_overrides.lod_output_dir)
+      lod_remesh_res = cli_set.includes?("lod_remesh_resolution") ? cli_overrides.lod_remesh_resolution : (merged.lod_remesh_resolution || cli_overrides.lod_remesh_resolution)
 
       Transforms::OptimizeOptions.new(
         dedup: dedup,
@@ -301,6 +304,7 @@ module Facet
         lod_skip_materials: lod_skip_mats,
         lod_protect_prefixes: lod_prot_prefs,
         lod_output_dir: lod_out_dir,
+        lod_remesh_resolution: lod_remesh_res,
         jobs: cli_overrides.jobs
       )
     end
@@ -353,6 +357,7 @@ module Facet
       compress = cli_set.includes?("compress") ? cli_overrides.compress? : (merged.compress.nil? ? cli_overrides.compress? : merged.compress == true)
       skip_mats = cli_set.includes?("skip_materials") ? cli_overrides.skip_materials : (merged.lod_skip_materials || merged.simplify_skip_materials || cli_overrides.skip_materials)
       prot_prefs = cli_set.includes?("protect_prefixes") ? cli_overrides.protect_prefixes : (merged.lod_protect_prefixes || merged.simplify_protect_prefixes || cli_overrides.protect_prefixes)
+      remesh_res = cli_set.includes?("remesh_resolution") ? cli_overrides.remesh_resolution : (merged.lod_remesh_resolution || cli_overrides.remesh_resolution)
 
       Transforms::LodOptions.new(
         tiers: tiers,
@@ -385,7 +390,8 @@ module Facet
         skip_materials: skip_mats,
         protect_prefixes: prot_prefs,
         output_dir: cli_overrides.output_dir,
-        jobs: cli_overrides.jobs
+        jobs: cli_overrides.jobs,
+        remesh_resolution: remesh_res
       )
     end
 

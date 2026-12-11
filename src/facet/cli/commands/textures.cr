@@ -29,7 +29,7 @@ module Facet
       cmd.parser.on("--pow2", "Floor dimensions to nearest power-of-two") { pow2 = true }
       cmd.parser.on("--lossless", "Encode WebP output losslessly for all images") { lossless = true }
       cmd.parser.on("--lossless-data", "Encode normal/ORM data textures losslessly in WebP while using --quality for color") { lossless_data = true }
-      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v }
+      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s, xuastc[_WxH] (default: auto)") { |v| ktx2_mode = v }
       cmd.parser.on("--color-max-size PX", "Cap baseColorTexture dimensions at PX") do |v|
         val = v.to_i32?
         (val && val > 0) ? (color_max_size = val) : cmd.fail("Invalid --color-max-size value: #{v}")
