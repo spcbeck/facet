@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+* **glTF 2.0 JSON schema, spec semantics & 21 KHR/EXT extension validators (`Facet::Checker`):** Added default structural/schema checks (`UNEXPECTED_PROPERTY` via `json_unmapped`, node matrix/TRS/invertibility/weights/skin checks, primitive mode/attribute types/counts/`POSITION` `min`/`max`/morph targets/`MESH_PRIMITIVE_GENERATED_TANGENT_SPACE`, material/sampler/camera/image checks, skin/animation checks in `src/facet/checker/schema_spec.cr`), `EXTENSION_UNDECLARED` / `EXTENSION_REQUIRED_MISSING` + 21 `KHR_*`/`EXT_*` extension validators (`src/facet/checker/extensions.cr`), and `--deep` binary checks for tangents, skin weights, animation timestamp monotonicity, and image MIME magic bytes (`src/facet/checker/deep.cr`).
+* **Cross-ecosystem feature comparison & benchmark harnesses (`bench/COMPARISON.md`, `bench/tools_src/`, `bench/setup.sh`, `bench/run.py`):** Added a 9-ecosystem feature matrix and live benchmarks comparing `facet` against `@gltf-transform/cli`, `gltfpack`, `gltf_validator`, Rust (`gltf` + `meshopt`), Python (`pygltflib` + `trimesh`), headless Blender (`bpy`), and ImageMagick, plus a `Benchmarks & Ecosystem Comparison` summary in `README.md`.
+
+### Changed
+* **Default quality & compression upgrades (`Simplify`, `NativeImage`/`Resize`, `MeshoptCompress`):** Enabled attribute-aware mesh simplification (`meshopt_simplifyWithAttributes` preserving `NORMAL`, `TEXCOORD_0`, and `COLOR_0`), sRGB linear-light Lanczos4 downsampling (`STBIR_TYPE_UINT8_SRGB`) for color textures, sharper/smaller WebP (`use_sharp_yuv=1`, `method=5`, lossless `quality=85`), alpha-stripped RGB + `zlib` PNG encoding (`ext/build_imgproc.sh`), and pre-compression `Reorder` + `level=3` defaults in `MeshoptCompress` (shrinking `DragonAttenuation.glb` from `2.22 MiB` to `1.71 MiB`).
+
+### Fixed
+* **Parallel cache directory creation (`Facet::Cache.ensure_dir` in `src/facet/cache.cr`):** Rescued `File::AlreadyExistsError` during recursive directory creation so concurrent `facet check --deep --cache` runs under `-Dexecution_context` never race on shared cache/shard directories.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added

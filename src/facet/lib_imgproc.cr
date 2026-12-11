@@ -11,7 +11,10 @@ module Facet
   lib LibImgproc
     fun facet_img_has_libwebp : Int32
     fun facet_img_decode_rgba(data : UInt8*, len : Int32, out_w : Int32*, out_h : Int32*) : UInt8*
+    fun facet_decode_hdr(data : UInt8*, len : Int32, out_w : Int32*, out_h : Int32*) : LibC::Float*
+    fun facet_free_float(ptr : LibC::Float*) : Void
     fun facet_img_resize_rgba(src : UInt8*, sw : Int32, sh : Int32, dw : Int32, dh : Int32, filter_id : Int32) : UInt8*
+    fun facet_img_resize_rgba_ex(src : UInt8*, sw : Int32, sh : Int32, dw : Int32, dh : Int32, filter_id : Int32, is_srgb : Int32) : UInt8*
     fun facet_img_encode_png(rgba : UInt8*, w : Int32, h : Int32, out_len : LibC::SizeT*) : UInt8*
     fun facet_img_encode_jpeg(rgba : UInt8*, w : Int32, h : Int32, quality : Int32, out_len : LibC::SizeT*) : UInt8*
     fun facet_img_encode_webp(rgba : UInt8*, w : Int32, h : Int32, quality : LibC::Float, lossless : Int32, out_len : LibC::SizeT*) : UInt8*
@@ -28,8 +31,33 @@ module Facet
       end
     end
 
+    struct DecodedHDR
+      getter pixels : Slice(Float32)
+      getter width : Int32
+      getter height : Int32
+
+      def initialize(@pixels : Slice(Float32), @width : Int32, @height : Int32)
+      end
+    end
+
     def self.has_libwebp? : Bool
       LibImgproc.facet_img_has_libwebp != 0
+    end
+
+    def self.decode_hdr(bytes : Bytes) : DecodedHDR?
+      return if bytes.empty?
+      w = 0_i32
+      h = 0_i32
+      ptr = LibImgproc.facet_decode_hdr(bytes.to_unsafe, bytes.size.to_i32, pointerof(w), pointerof(h))
+      return if ptr.null? || w <= 0 || h <= 0
+      begin
+        float_count = w.to_i64 * h.to_i64 * 4_i64
+        out_floats = Slice(Float32).new(float_count)
+        out_floats.copy_from(ptr.as(Float32*), float_count)
+        DecodedHDR.new(out_floats, w, h)
+      ensure
+        LibImgproc.facet_free_float(ptr)
+      end
     end
 
     def self.decode_rgba(bytes : Bytes) : DecodedRGBA?
@@ -51,15 +79,16 @@ module Facet
       {digest.final.hexstring, decoded.width, decoded.height}
     end
 
-    def self.resize_rgba(src : DecodedRGBA, target_w : Int32, target_h : Int32, filter : ResizeFilter | String = ResizeFilter::Lanczos) : DecodedRGBA
+    def self.resize_rgba(src : DecodedRGBA, target_w : Int32, target_h : Int32, filter : ResizeFilter | String = ResizeFilter::Lanczos, srgb : Bool = false) : DecodedRGBA
       rf = filter.is_a?(ResizeFilter) ? filter : ResizeFilter.parse_or_default(filter)
-      ptr = LibImgproc.facet_img_resize_rgba(
+      ptr = LibImgproc.facet_img_resize_rgba_ex(
         src.pixels.to_unsafe,
         src.width.to_i32,
         src.height.to_i32,
         target_w.to_i32,
         target_h.to_i32,
-        rf.filter_id
+        rf.filter_id,
+        srgb ? 1_i32 : 0_i32
       )
       raise ParseError.new("Failed to resize RGBA image from #{src.width}x#{src.height} to #{target_w}x#{target_h}") if ptr.null?
       byte_len = target_w.to_i64 * target_h.to_i64 * 4_i64

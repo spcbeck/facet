@@ -54,7 +54,7 @@ module Facet
 
       meta = File.read(meta_path)
       dir = File.dirname(dest_path)
-      FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+      ensure_dir(dir)
       tmp_dest = "#{dest_path}.tmp.#{Random::Secure.hex(6)}"
       File.copy(bin_path, tmp_dest)
       File.rename(tmp_dest, dest_path)
@@ -76,9 +76,20 @@ module Facet
       File.join(cache_dir, shard, "#{key}#{ext}")
     end
 
+    private def self.ensure_dir(dir : String) : Nil
+      return if dir.empty? || dir == "." || dir == "/" || Dir.exists?(dir)
+      parent = File.dirname(dir)
+      ensure_dir(parent) if parent != dir
+      begin
+        Dir.mkdir(dir)
+      rescue ex : File::AlreadyExistsError
+        raise ex unless Dir.exists?(dir)
+      end
+    end
+
     private def self.atomic_write(dest : String, bytes : Bytes) : Nil
       dir = File.dirname(dest)
-      FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+      ensure_dir(dir)
       tmp = "#{dest}.tmp.#{Random::Secure.hex(6)}"
       File.write(tmp, bytes)
       File.rename(tmp, dest)
@@ -86,7 +97,7 @@ module Facet
 
     private def self.atomic_copy(src : String, dest : String) : Nil
       dir = File.dirname(dest)
-      FileUtils.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+      ensure_dir(dir)
       tmp = "#{dest}.tmp.#{Random::Secure.hex(6)}"
       File.copy(src, tmp)
       File.rename(tmp, dest)

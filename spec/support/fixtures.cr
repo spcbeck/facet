@@ -256,7 +256,7 @@ module FacetFixtures
         ),
       ],
       accessors: [
-        Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3"),
+        Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [2.0, 2.0, 0.0]),
       ],
       buffer_views: [
         Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: bin_bytes.size),
@@ -297,7 +297,7 @@ module FacetFixtures
       scenes: [Facet::Schema::Scene.new(nodes: [0])],
       nodes: [Facet::Schema::Node.new(mesh: 0)],
       meshes: [Facet::Schema::Mesh.new(primitives: [Facet::Schema::Primitive.new(attributes: {"POSITION" => 0}, material: 0)])],
-      accessors: [Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3")],
+      accessors: [Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0])],
       buffer_views: [Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: bin_bytes.size)],
       buffers: [Facet::Schema::Buffer.new(uri: bin_uri, byte_length: bin_bytes.size)],
       materials: [Facet::Schema::Material.new(pbr_metallic_roughness: Facet::Schema::PBRMetallicRoughness.new(base_color_texture: Facet::Schema::TextureInfo.new(index: 0)))],

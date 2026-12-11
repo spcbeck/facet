@@ -77,7 +77,7 @@ module Facet
       cmd.parser.on("--pow2", "Floor dimensions to nearest power-of-two") { pow2 = true; cli_set << "pow2" }
       cmd.parser.on("--lossless", "Encode WebP output losslessly for all images") { lossless = true; cli_set << "lossless" }
       cmd.parser.on("--lossless-data", "Encode normal/ORM data textures losslessly in WebP while using --quality for color") { lossless_data = true; cli_set << "lossless_data" }
-      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
+      cmd.parser.on("--ktx2-mode MODE", "BasisU KTX2 encoding mode: auto, uastc, etc1s, xuastc[_WxH], uastc_hdr_4x4, uastc_hdr_6x6i (default: auto)") { |v| ktx2_mode = v; cli_set << "ktx2_mode" }
       cmd.parser.on("--no-renormalize-normals", "Skip unit-length renormalization when resizing normal maps") { renormalize_normals = false; cli_set << "renormalize_normals" }
       cmd.parser.on("--dilate PX", "Gutter-dilate valid islands outward by PX pixels") do |v|
         val = v.to_i32?

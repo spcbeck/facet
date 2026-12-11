@@ -352,7 +352,7 @@ module Facet
                   elsif is_emissive && (new_w < old_w || new_h < old_h) && new_w <= old_w && new_h <= old_h
                     downsample_emissive_rgba(decoded, new_w, new_h)
                   else
-                    NativeImage.resize_rgba(decoded, new_w, new_h, filter)
+                    NativeImage.resize_rgba(decoded, new_w, new_h, filter, srgb: !is_data)
                   end
         if was_resized && is_normal && renormalize_normals
           renormalize_rgba_normals!(resized.pixels)

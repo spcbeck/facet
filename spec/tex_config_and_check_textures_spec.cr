@@ -167,7 +167,7 @@ describe "facet tex --config and facet check --check-textures" do
       save_glb_with_slots(p1, encode_varied_png(64, 64), encode_solid_png(64, 64, 128_u8, 128_u8, 255_u8))
       r1 = Facet::Checker.check(p1, cfg)
       r1.passed?.should be_true
-      r1.issues.should be_empty
+      r1.issues.reject { |i| i.code == "MESH_PRIMITIVE_GENERATED_TANGENT_SPACE" }.should be_empty
 
       # 2. All-black basecolor + inverted normal (mean Z = -1.0) -> TEXTURE_ALL_BLACK & NORMAL_MAP_INVALID_Z errors
       p2 = File.join(dir, "bad.glb")

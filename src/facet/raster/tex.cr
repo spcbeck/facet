@@ -191,7 +191,21 @@ module Facet
 
         raw = File.open(input_path, "rb", &.getb_to_end)
         bytes_before = raw.size.to_i64
-        fallback_mime = ImageInfo.mime_for_extension(File.extname(input_path))
+        ext_lower = File.extname(input_path).downcase
+        if hdr_ktx2_candidate?(raw, ext_lower, options)
+          return run_hdr_file(
+            input_path: input_path,
+            dest_path: dest_path,
+            raw: raw,
+            ext_lower: ext_lower,
+            options: options,
+            cache_dir: cache_dir,
+            cache_key: cache_key,
+            ktx2_threads: ktx2_threads
+          )
+        end
+
+        fallback_mime = ImageInfo.mime_for_extension(ext_lower)
         info = ImageInfo.inspect(raw, fallback_mime: fallback_mime)
         old_mime = info.mime_type
         role = classify_role(input_path)
@@ -437,6 +451,200 @@ module Facet
         if sw = options.swizzle
           TexOps.validate_swizzle!(sw)
         end
+      end
+
+      private def self.hdr_ktx2_candidate?(raw : Bytes, ext_lower : String, options : TexOptions) : Bool
+        return false unless options.format.try(&.downcase) == "ktx2"
+        return true if ext_lower == ".hdr"
+        return false unless ext_lower == ".ktx2" || (raw.size >= 12 && raw[0, 12] == ImageInfo::KTX2_SIGNATURE)
+        return false if raw.size < 48
+        vk_fmt = IO::ByteFormat::LittleEndian.decode(UInt32, raw[12, 4])
+        supercomp = IO::ByteFormat::LittleEndian.decode(UInt32, raw[44, 4])
+        supercomp == 0_u32 && (vk_fmt == 97_u32 || vk_fmt == 109_u32)
+      end
+
+      private def self.run_hdr_file(
+        input_path : String,
+        dest_path : String,
+        raw : Bytes,
+        ext_lower : String,
+        options : TexOptions,
+        cache_dir : String?,
+        cache_key : String?,
+        ktx2_threads : Int32,
+      ) : TexReport
+        raise ValidationError.new("KTX2 encoding requires native BasisU support") unless BasisU.available?
+        parsed_mode = Ktx2Mode.parse(options.ktx2_mode)
+        target_mode = parsed_mode.auto? ? Ktx2Mode::UastcHdr4x4 : parsed_mode
+        unless target_mode.hdr?
+          raise ValidationError.new("HDR input '#{input_path}' requires uastc_hdr_4x4 or uastc_hdr_6x6i ktx2_mode (got '#{target_mode.label}')")
+        end
+        if options.has_pixel_ops?
+          raise ValidationError.new("Pixel operations (dilate/swizzle/normal) are not supported on HDR KTX2 inputs")
+        end
+
+        old_mime, mip_levels = decode_hdr_input(raw, ext_lower, input_path)
+        old_w = mip_levels[0][0].width
+        old_h = mip_levels[0][0].height
+        new_w, new_h = Resize.target_dimensions(old_w, old_h, options.max_size, options.pow2?)
+
+        if (new_w != old_w || new_h != old_h) && mip_levels.size == 1 && mip_levels[0].size == 1
+          mip_levels = [[resize_hdr_bilinear(mip_levels[0][0], new_w, new_h)]]
+        else
+          new_w = old_w
+          new_h = old_h
+        end
+
+        dir = File.dirname(dest_path)
+        Dir.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)
+
+        encoded = BasisU.encode_ktx2_hdr(
+          mip_levels,
+          mode: target_mode,
+          quality: options.quality,
+          gen_mips: mip_levels.size == 1,
+          threads: ktx2_threads
+        )
+        FS.atomic_write(dest_path, encoded)
+        if options.in_place? && File.expand_path(dest_path) != File.expand_path(input_path)
+          File.delete?(input_path)
+        end
+
+        rep = TexReport.new(
+          input: input_path,
+          output: dest_path,
+          role: "hdr",
+          old_width: old_w,
+          old_height: old_h,
+          new_width: new_w,
+          new_height: new_h,
+          old_mime: old_mime,
+          new_mime: "image/ktx2",
+          bytes_before: raw.size.to_i64,
+          bytes_after: encoded.size.to_i64,
+          changed: true
+        )
+        if (cdir = cache_dir) && (ck = cache_key)
+          Cache.store_artifact(cdir, ck, dest_path, rep.to_json)
+        end
+        rep
+      end
+
+      private def self.decode_hdr_input(raw : Bytes, ext_lower : String, input_path : String) : {String, Array(Array(BasisU::HdrImage))}
+        if ext_lower == ".hdr"
+          decoded = NativeImage.decode_hdr(raw) || raise ParseError.new("Failed to decode Radiance HDR image: #{input_path}")
+          return {"image/vnd.radiance", [[BasisU::HdrImage.new(decoded.width, decoded.height, decoded.pixels)]]}
+        end
+
+        decode_uncompressed_hdr_ktx2(raw, input_path)
+      end
+
+      private def self.decode_uncompressed_hdr_ktx2(raw : Bytes, input_path : String) : {String, Array(Array(BasisU::HdrImage))}
+        raise ParseError.new("Truncated KTX2 file: #{input_path}") if raw.size < 80 || raw[0, 12] != ImageInfo::KTX2_SIGNATURE
+        vk_fmt = IO::ByteFormat::LittleEndian.decode(UInt32, raw[12, 4])
+        w = IO::ByteFormat::LittleEndian.decode(UInt32, raw[20, 4]).to_i32
+        h = ::Math.max(1, IO::ByteFormat::LittleEndian.decode(UInt32, raw[24, 4]).to_i32)
+        faces = ::Math.max(1, IO::ByteFormat::LittleEndian.decode(UInt32, raw[36, 4]).to_i32)
+        levels = ::Math.max(1, IO::ByteFormat::LittleEndian.decode(UInt32, raw[40, 4]).to_i32)
+        supercomp = IO::ByteFormat::LittleEndian.decode(UInt32, raw[44, 4])
+
+        unless supercomp == 0_u32 && (vk_fmt == 97_u32 || vk_fmt == 109_u32)
+          raise ValidationError.new("Only uncompressed RGBA16F/RGBA32F KTX2 inputs are supported for HDR re-encoding (#{input_path})")
+        end
+        raise ParseError.new("Truncated KTX2 level index: #{input_path}") if raw.size.to_i64 < 80_i64 + levels.to_i64 * 24_i64
+
+        bpp = vk_fmt == 97_u32 ? 8 : 16
+        mip_levels = Array(Array(BasisU::HdrImage)).new(levels) do |lvl|
+          base = 80 + lvl * 24
+          offset = IO::ByteFormat::LittleEndian.decode(UInt64, raw[base, 8])
+          length = IO::ByteFormat::LittleEndian.decode(UInt64, raw[base + 8, 8])
+          mw = ::Math.max(1, w >> lvl)
+          mh = ::Math.max(1, h >> lvl)
+          face_bytes = mw.to_i64 * mh.to_i64 * bpp.to_i64
+          expected = face_bytes * faces.to_i64
+          if offset > raw.size.to_u64 || length > raw.size.to_u64 - offset || length.to_i64 < expected
+            raise ParseError.new("Corrupt KTX2 mip level #{lvl} in #{input_path}")
+          end
+
+          Array(BasisU::HdrImage).new(faces) do |face|
+            face_off = offset.to_i64 + face.to_i64 * face_bytes
+            px_cnt = mw * mh * 4
+            floats = Slice(Float32).new(px_cnt)
+            if vk_fmt == 109_u32
+              px_cnt.times do |i|
+                floats[i] = IO::ByteFormat::LittleEndian.decode(Float32, raw[face_off + i.to_i64 * 4_i64, 4])
+              end
+            else
+              px_cnt.times do |i|
+                half_bits = IO::ByteFormat::LittleEndian.decode(UInt16, raw[face_off + i.to_i64 * 2_i64, 2])
+                floats[i] = half_to_float32(half_bits)
+              end
+            end
+            BasisU::HdrImage.new(mw, mh, floats)
+          end
+        end
+
+        {"image/ktx2", mip_levels}
+      end
+
+      private def self.half_to_float32(h : UInt16) : Float32
+        sign = (h & 0x8000_u16).to_u32 << 16
+        exp = ((h >> 10) & 0x1F_u16).to_u32
+        mant = (h & 0x03FF_u16).to_u32
+        bits = if exp == 0_u32
+                 if mant == 0_u32
+                   sign
+                 else
+                   e = -14
+                   m = mant
+                   while (m & 0x0400_u32) == 0_u32
+                     m <<= 1
+                     e -= 1
+                   end
+                   m &= 0x03FF_u32
+                   sign | ((e + 127).to_u32 << 23) | (m << 13)
+                 end
+               elsif exp == 31_u32
+                 sign | 0x7F800000_u32 | (mant << 13)
+               else
+                 sign | ((exp + 112_u32) << 23) | (mant << 13)
+               end
+        pointerof(bits).as(Float32*).value
+      end
+
+      private def self.resize_hdr_bilinear(src : BasisU::HdrImage, dw : Int32, dh : Int32) : BasisU::HdrImage
+        sw = src.width
+        sh = src.height
+        spix = src.pixels
+        out_pixels = Slice(Float32).new(dw * dh * 4)
+        dh.times do |y|
+          sy = ((y + 0.5) * sh.to_f64 / dh.to_f64) - 0.5
+          y0 = sy.floor.to_i32.clamp(0, sh - 1)
+          y1 = (y0 + 1).clamp(0, sh - 1)
+          ty = (sy - y0).clamp(0.0, 1.0)
+          dw.times do |x|
+            sx = ((x + 0.5) * sw.to_f64 / dw.to_f64) - 0.5
+            x0 = sx.floor.to_i32.clamp(0, sw - 1)
+            x1 = (x0 + 1).clamp(0, sw - 1)
+            tx = (sx - x0).clamp(0.0, 1.0)
+
+            i00 = (y0 * sw + x0) * 4
+            i10 = (y0 * sw + x1) * 4
+            i01 = (y1 * sw + x0) * 4
+            i11 = (y1 * sw + x1) * 4
+            di = (y * dw + x) * 4
+            4.times do |c|
+              v00 = spix[i00 + c].to_f64
+              v10 = spix[i10 + c].to_f64
+              v01 = spix[i01 + c].to_f64
+              v11 = spix[i11 + c].to_f64
+              m0 = v00 + (v10 - v00) * tx
+              m1 = v01 + (v11 - v01) * tx
+              out_pixels[di + c] = (m0 + (m1 - m0) * ty).to_f32
+            end
+          end
+        end
+        BasisU::HdrImage.new(dw, dh, out_pixels)
       end
     end
   end

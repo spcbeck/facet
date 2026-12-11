@@ -30,7 +30,8 @@ module Facet
           quantize <input> -o <output> Quantize positions/normals/tangents/UVs (KHR_mesh_quantization)
           compress <input> -o <output> Quantize + compress geometry streams (EXT_meshopt_compression)
           lod <input> [-o <dir>]       Generate _lod1/_lod2 GLBs from ratio[@max_tex] tiers
-          collider <in> -o <out>       Generate convex hull, simplified trimesh, or AABB collider
+          collider <in> -o <out>       Generate convex hull, trimesh, box, or voxel collider
+          cluster-lod <input>          Build continuous cluster LOD hierarchy (clusterlod.h)
           instance <in> -o <out>       Collapse identical static meshes into EXT_mesh_gpu_instancing
           scene <in> -o <out>          Bake negative scales, flatten wrappers, scale, pivot, rename nodes
           skin <in> -o <out>           Clamp/renormalize bone weights, prune unused joints, repair IBMs

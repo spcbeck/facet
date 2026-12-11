@@ -288,6 +288,14 @@ def main() -> int:
     gltfpack = find_tool(root / "bench" / ".tools" / "bin" / "gltfpack", "gltfpack")
     magick_bin = shutil.which("magick")
     cwebp_bin = shutil.which("cwebp")
+    rust_bench = root / "bench" / ".tools" / "bin" / "rust_gltf_bench"
+    has_rust = rust_bench.exists() and os.access(rust_bench, os.X_OK)
+    venv_python = root / "bench" / ".tools" / "venv" / "bin" / "python"
+    py_bench = root / "bench" / "tools_src" / "py_gltf_bench.py"
+    has_py = venv_python.exists() and os.access(venv_python, os.X_OK) and py_bench.exists()
+    blender_bin = shutil.which("blender")
+    blender_bench = root / "bench" / "tools_src" / "blender_gltf_bench.py"
+    has_blender = bool(blender_bin) and blender_bench.exists()
 
     assets_dir = root / "bench" / "assets"
     box_glb = assets_dir / "BoxTextured.glb"
@@ -323,6 +331,13 @@ def main() -> int:
         bench_command("facet", [str(facet), "inspect", str(box_glb)], args.runs, args.warmup),
         bench_command("gltf-transform", [str(gltf_transform), "inspect", str(box_glb)], args.runs, args.warmup),
     ]
+    if has_rust:
+        g1.append(bench_command("rust (gltf)", [str(rust_bench), "inspect", str(box_glb)], args.runs, args.warmup))
+    if has_py:
+        g1.append(bench_command("python (pygltflib)", [str(venv_python), str(py_bench), "pygltflib-inspect", str(box_glb)], args.runs, args.warmup))
+        g1.append(bench_command("python (trimesh)", [str(venv_python), str(py_bench), "trimesh-inspect", str(box_glb)], args.runs, args.warmup))
+    if has_blender and blender_bin:
+        g1.append(bench_command("blender (bpy)", [blender_bin, "--background", "--factory-startup", "--python", str(blender_bench), "--", "inspect", str(box_glb)], args.runs, args.warmup))
     all_results["inspect_small"] = g1
     print_table(f"1. Inspect — Small (BoxTextured.glb, {box_glb.stat().st_size / 1024:.1f} KiB)", g1)
 
@@ -331,6 +346,13 @@ def main() -> int:
         bench_command("facet", [str(facet), "inspect", str(helmet_glb)], args.runs, args.warmup),
         bench_command("gltf-transform", [str(gltf_transform), "inspect", str(helmet_glb)], args.runs, args.warmup),
     ]
+    if has_rust:
+        g2.append(bench_command("rust (gltf)", [str(rust_bench), "inspect", str(helmet_glb)], args.runs, args.warmup))
+    if has_py:
+        g2.append(bench_command("python (pygltflib)", [str(venv_python), str(py_bench), "pygltflib-inspect", str(helmet_glb)], args.runs, args.warmup))
+        g2.append(bench_command("python (trimesh)", [str(venv_python), str(py_bench), "trimesh-inspect", str(helmet_glb)], args.runs, args.warmup))
+    if has_blender and blender_bin:
+        g2.append(bench_command("blender (bpy)", [blender_bin, "--background", "--factory-startup", "--python", str(blender_bench), "--", "inspect", str(helmet_glb)], args.runs, args.warmup))
     all_results["inspect_medium"] = g2
     print_table(f"2. Inspect — Medium (DamagedHelmet.glb, {helmet_glb.stat().st_size / (1024*1024):.2f} MiB)", g2)
 
@@ -339,6 +361,13 @@ def main() -> int:
         bench_command("facet", [str(facet), "inspect", str(dragon_glb)], args.runs, args.warmup),
         bench_command("gltf-transform", [str(gltf_transform), "inspect", str(dragon_glb)], args.runs, args.warmup),
     ]
+    if has_rust:
+        g3.append(bench_command("rust (gltf)", [str(rust_bench), "inspect", str(dragon_glb)], args.runs, args.warmup))
+    if has_py:
+        g3.append(bench_command("python (pygltflib)", [str(venv_python), str(py_bench), "pygltflib-inspect", str(dragon_glb)], args.runs, args.warmup))
+        g3.append(bench_command("python (trimesh)", [str(venv_python), str(py_bench), "trimesh-inspect", str(dragon_glb)], args.runs, args.warmup))
+    if has_blender and blender_bin:
+        g3.append(bench_command("blender (bpy)", [blender_bin, "--background", "--factory-startup", "--python", str(blender_bench), "--", "inspect", str(dragon_glb)], args.runs, args.warmup))
     all_results["inspect_heavy"] = g3
     print_table(f"3. Inspect — Heavy (DragonAttenuation.glb, {dragon_glb.stat().st_size / (1024*1024):.2f} MiB)", g3)
 
@@ -348,6 +377,8 @@ def main() -> int:
         bench_command("facet (--deep)", [str(facet), "check", "--deep", str(helmet_glb)], args.runs, args.warmup),
         bench_command("gltf_validator", [str(gltf_validator), "-o", str(helmet_glb)], args.runs, args.warmup),
     ]
+    if has_rust:
+        g4.append(bench_command("rust (gltf validate)", [str(rust_bench), "validate", str(helmet_glb)], args.runs, args.warmup))
     all_results["check_medium"] = g4
     print_table("4. Validate / Check — Medium (DamagedHelmet.glb)", g4, baseline_tool="facet (--deep)")
 
@@ -357,6 +388,8 @@ def main() -> int:
         bench_command("facet (--deep)", [str(facet), "check", "--deep", str(dragon_glb)], args.runs, args.warmup),
         bench_command("gltf_validator", [str(gltf_validator), "-o", str(dragon_glb)], args.runs, args.warmup),
     ]
+    if has_rust:
+        g5.append(bench_command("rust (gltf validate)", [str(rust_bench), "validate", str(dragon_glb)], args.runs, args.warmup))
     all_results["check_heavy"] = g5
     print_table("5. Validate / Check — Heavy (DragonAttenuation.glb)", g5, baseline_tool="facet (--deep)")
 
@@ -366,6 +399,14 @@ def main() -> int:
         bench_command("gltf-transform", [str(gltf_transform), "copy", str(unpacked_gltf), str(gt_packed_glb)], args.runs, args.warmup, output_path=gt_packed_glb),
         bench_command("gltfpack", [str(gltfpack), "-i", str(unpacked_gltf), "-o", str(gp_packed_glb), "-noq"], args.runs, args.warmup, output_path=gp_packed_glb),
     ]
+    if has_py:
+        py_packed_glb = work_dir / "pygltflib_packed.glb"
+        tm_packed_glb = work_dir / "trimesh_packed.glb"
+        g6.append(bench_command("python (pygltflib)", [str(venv_python), str(py_bench), "pygltflib-pack", str(unpacked_gltf), str(py_packed_glb)], args.runs, args.warmup, output_path=py_packed_glb))
+        g6.append(bench_command("python (trimesh)", [str(venv_python), str(py_bench), "trimesh-pack", str(unpacked_gltf), str(tm_packed_glb)], args.runs, args.warmup, output_path=tm_packed_glb))
+    if has_blender and blender_bin:
+        bl_packed_glb = work_dir / "blender_packed.glb"
+        g6.append(bench_command("blender (bpy)", [blender_bin, "--background", "--factory-startup", "--python", str(blender_bench), "--", "pack", str(unpacked_gltf), str(bl_packed_glb)], args.runs, args.warmup, output_path=bl_packed_glb))
     all_results["pack"] = g6
     print_table("6. Pack .gltf -> .glb (DamagedHelmet)", g6)
 
@@ -484,6 +525,12 @@ def main() -> int:
         bench_command("gltf-transform", [str(gltf_transform), "simplify", str(helmet_glb), str(gt_simp_h), "--ratio", "0.5", "--error", "0.01"], args.runs, args.warmup, output_path=gt_simp_h),
         bench_command("gltfpack", [str(gltfpack), "-i", str(helmet_glb), "-o", str(gp_simp_h), "-si", "0.5", "-noq"], args.runs, args.warmup, output_path=gp_simp_h),
     ]
+    rust_simp_h = work_dir / "rust_simp_helmet.glb"
+    if has_rust:
+        g_simp_h.append(bench_command("rust (gltf+meshopt)", [str(rust_bench), "simplify", str(helmet_glb), str(rust_simp_h), "0.5", "0.01"], args.runs, args.warmup, output_path=rust_simp_h))
+    if has_blender and blender_bin:
+        bl_simp_h = work_dir / "blender_simp_helmet.glb"
+        g_simp_h.append(bench_command("blender (bpy decimate)", [blender_bin, "--background", "--factory-startup", "--python", str(blender_bench), "--", "simplify", str(helmet_glb), str(bl_simp_h), "0.5"], args.runs, args.warmup, output_path=bl_simp_h))
     all_results["simplify_medium"] = g_simp_h
     print_table("16. Simplify 50% — Medium (DamagedHelmet.glb)", g_simp_h)
 
@@ -495,6 +542,12 @@ def main() -> int:
         bench_command("gltf-transform", [str(gltf_transform), "simplify", str(dragon_glb), str(gt_simp_d), "--ratio", "0.5", "--error", "0.01"], args.runs, args.warmup, output_path=gt_simp_d),
         bench_command("gltfpack", [str(gltfpack), "-i", str(dragon_glb), "-o", str(gp_simp_d), "-si", "0.5", "-noq"], args.runs, args.warmup, output_path=gp_simp_d),
     ]
+    rust_simp_d = work_dir / "rust_simp_dragon.glb"
+    if has_rust:
+        g_simp_d.append(bench_command("rust (gltf+meshopt)", [str(rust_bench), "simplify", str(dragon_glb), str(rust_simp_d), "0.5", "0.01"], args.runs, args.warmup, output_path=rust_simp_d))
+    if has_blender and blender_bin:
+        bl_simp_d = work_dir / "blender_simp_dragon.glb"
+        g_simp_d.append(bench_command("blender (bpy decimate)", [blender_bin, "--background", "--factory-startup", "--python", str(blender_bench), "--", "simplify", str(dragon_glb), str(bl_simp_d), "0.5"], args.runs, args.warmup, output_path=bl_simp_d))
     all_results["simplify_heavy"] = g_simp_d
     print_table("17. Simplify 50% — Heavy (DragonAttenuation.glb)", g_simp_d)
 
@@ -513,6 +566,11 @@ def main() -> int:
         bench_batch("facet", [str(facet), "inspect", str(helmet_glb)], args.batch, args.warmup),
         bench_batch("gltf-transform", [str(gltf_transform), "inspect", str(helmet_glb)], args.batch, args.warmup),
     ]
+    if has_rust:
+        g12.append(bench_batch("rust (gltf)", [str(rust_bench), "inspect", str(helmet_glb)], args.batch, args.warmup))
+    if has_py:
+        g12.append(bench_batch("python (pygltflib)", [str(venv_python), str(py_bench), "pygltflib-inspect", str(helmet_glb)], args.batch, args.warmup))
+        g12.append(bench_batch("python (trimesh)", [str(venv_python), str(py_bench), "trimesh-inspect", str(helmet_glb)], args.batch, args.warmup))
     all_results["batch_inspect"] = g12
     print_table(f"18. Batch Inspect ({args.batch}x sequential DamagedHelmet.glb)", g12)
 
@@ -640,22 +698,33 @@ def main() -> int:
     gt_node_size = dir_size_bytes(root / "bench" / ".tools" / "node")
     val_size = dir_size_bytes(gltf_validator)
     gp_size = dir_size_bytes(gltfpack)
+    rust_size = dir_size_bytes(rust_bench) if has_rust else None
+    py_venv_size = dir_size_bytes(root / "bench" / ".tools" / "venv") if has_py else None
     combined_competitors = gt_node_size + val_size + gp_size
 
-    footprint = {
+    footprint: dict[str, int] = {
         "facet_bytes": facet_size,
         "gltf_transform_node_modules_bytes": gt_node_size,
         "gltf_validator_bytes": val_size,
         "gltfpack_bytes": gp_size,
         "competitors_combined_bytes": combined_competitors,
     }
+    if rust_size is not None:
+        footprint["rust_gltf_bench_bytes"] = rust_size
+    if py_venv_size is not None:
+        footprint["python_venv_bytes"] = py_venv_size
+
     print("\n### Install & Disk Footprint\n")
     print("| Artifact | Size on Disk | Ratio vs `facet` |")
     print("| :--- | ---: | ---: |")
     print(f"| `facet` (single binary) | {format_bytes(facet_size)} | 1.00x |")
+    if rust_size is not None:
+        print(f"| `rust_gltf_bench` (`gltf`+`meshopt` binary) | {format_bytes(rust_size)} | {rust_size / facet_size:.2f}x |")
     print(f"| `gltfpack` (v1.3) | {format_bytes(gp_size)} | {gp_size / facet_size:.2f}x |")
     print(f"| `gltf_validator` (2.0.0-dev.3.10) | {format_bytes(val_size)} | {val_size / facet_size:.2f}x |")
     print(f"| `@gltf-transform/cli` (`node_modules`) | {format_bytes(gt_node_size)} | {gt_node_size / facet_size:.2f}x |")
+    if py_venv_size is not None:
+        print(f"| Python venv (`trimesh` + `pygltflib` + `numpy`) | {format_bytes(py_venv_size)} | {py_venv_size / facet_size:.2f}x |")
     print(f"| Combined (`gt` + `val` + `gp`) | {format_bytes(combined_competitors)} | {combined_competitors / facet_size:.2f}x |")
 
     # Correctness Oracle Check via Khronos gltf_validator
@@ -690,6 +759,16 @@ def main() -> int:
         oracle_reports[label] = rep
         oracle_errors += rep["errors"]
         print(f"- `{label}` ({Path(rep['file']).name}): errors={rep['errors']}, warnings={rep['warnings']}, infos={rep['infos']}, hints={rep['hints']}")
+
+    if has_rust:
+        for label, path in [
+            ("rust_gltf_bench simplify (DamagedHelmet)", rust_simp_h),
+            ("rust_gltf_bench simplify (DragonAttenuation)", rust_simp_d),
+        ]:
+            if path.exists():
+                rep = validate_oracle(gltf_validator, path)
+                oracle_reports[label] = rep
+                print(f"- `{label}` ({Path(rep['file']).name}): errors={rep['errors']}, warnings={rep['warnings']}, infos={rep['infos']}, hints={rep['hints']} [informational]")
 
     if args.json:
         payload = {

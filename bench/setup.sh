@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLS_BIN="$ROOT/bench/.tools/bin"
 TOOLS_NODE="$ROOT/bench/.tools/node"
+TOOLS_VENV="$ROOT/bench/.tools/venv"
+TOOLS_RUST_SRC="$ROOT/bench/tools_src/rust_gltf_bench"
+TOOLS_RUST_TARGET="$ROOT/bench/.tools/rust_target"
 ASSETS_DIR="$ROOT/bench/assets"
 WORK_DIR="$ROOT/bench/.work"
 
@@ -89,6 +92,42 @@ else
   echo "    Already installed: $TOOLS_BIN/gltfpack"
 fi
 
+echo "==> Building rust_gltf_bench (gltf + meshopt)..."
+if command -v cargo >/dev/null 2>&1 && [ -f "$TOOLS_RUST_SRC/Cargo.toml" ]; then
+  if [ ! -x "$TOOLS_BIN/rust_gltf_bench" ] || [ "$TOOLS_RUST_SRC/src/main.rs" -nt "$TOOLS_BIN/rust_gltf_bench" ] || [ "$TOOLS_RUST_SRC/Cargo.toml" -nt "$TOOLS_BIN/rust_gltf_bench" ]; then
+    CARGO_TARGET_DIR="$TOOLS_RUST_TARGET" cargo build --release --manifest-path "$TOOLS_RUST_SRC/Cargo.toml"
+    cp "$TOOLS_RUST_TARGET/release/rust_gltf_bench" "$TOOLS_BIN/rust_gltf_bench"
+    chmod +x "$TOOLS_BIN/rust_gltf_bench"
+  else
+    echo "    Already built: $TOOLS_BIN/rust_gltf_bench"
+  fi
+else
+  echo "    Skipping rust_gltf_bench (cargo not found)"
+fi
+
+echo "==> Installing Python glTF tools (trimesh + pygltflib)..."
+if [ ! -x "$TOOLS_VENV/bin/python" ]; then
+  if command -v uv >/dev/null 2>&1; then
+    uv venv --python 3.13 "$TOOLS_VENV" || uv venv "$TOOLS_VENV"
+    uv pip install --python "$TOOLS_VENV/bin/python" trimesh pygltflib numpy pillow
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -m venv "$TOOLS_VENV"
+    "$TOOLS_VENV/bin/pip" install --quiet trimesh pygltflib numpy pillow
+  else
+    echo "    Skipping Python venv (uv/python3 not found)"
+  fi
+else
+  if ! "$TOOLS_VENV/bin/python" -c "import trimesh, pygltflib, numpy, PIL" >/dev/null 2>&1; then
+    if command -v uv >/dev/null 2>&1; then
+      uv pip install --python "$TOOLS_VENV/bin/python" trimesh pygltflib numpy pillow
+    else
+      "$TOOLS_VENV/bin/pip" install --quiet trimesh pygltflib numpy pillow
+    fi
+  else
+    echo "    Already installed: $TOOLS_VENV"
+  fi
+fi
+
 download_asset() {
   local name="$1"
   local url="$2"
@@ -112,5 +151,14 @@ printf "  facet:          %s (%s)\n" "$ROOT/bin/facet" "$(du -sh "$ROOT/bin/face
 printf "  gltf-transform: %s (%s)\n" "$TOOLS_NODE/node_modules/.bin/gltf-transform" "$(du -sh "$TOOLS_NODE" | awk '{print $1}')"
 printf "  gltf_validator: %s (%s)\n" "$TOOLS_BIN/gltf_validator" "$(du -sh "$TOOLS_BIN/gltf_validator" | awk '{print $1}')"
 printf "  gltfpack:       %s (%s)\n" "$TOOLS_BIN/gltfpack" "$(du -sh "$TOOLS_BIN/gltfpack" | awk '{print $1}')"
+if [ -x "$TOOLS_BIN/rust_gltf_bench" ]; then
+  printf "  rust_gltf_bench:%s (%s)\n" "$TOOLS_BIN/rust_gltf_bench" "$(du -sh "$TOOLS_BIN/rust_gltf_bench" | awk '{print $1}')"
+fi
+if [ -d "$TOOLS_VENV" ]; then
+  printf "  python_venv:    %s (%s)\n" "$TOOLS_VENV" "$(du -sh "$TOOLS_VENV" | awk '{print $1}')"
+fi
+if command -v blender >/dev/null 2>&1; then
+  printf "  blender:        %s (%s)\n" "$(command -v blender)" "$(blender --version | head -n 1)"
+fi
 echo "  Assets:"
 du -sh "$ASSETS_DIR"/* | sed 's/^/    /'

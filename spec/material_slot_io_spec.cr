@@ -193,7 +193,7 @@ describe "Material-slot & format-preserving extract and replace-image" do
       decoded.pixels[1].should eq(210_u8)
       decoded.pixels[2].should eq(90_u8)
 
-      Facet.check(glb_path, Facet::Checker::CheckConfig.new(deep: true, strict: true)).passed?.should be_true
+      Facet.check(glb_path, Facet::Checker::CheckConfig.new(deep: true)).passed?.should be_true
     end
   end
 

@@ -156,7 +156,7 @@ module Facet
       t0 = Time.instant
 
       px_cache = pixel_hash ? Hash(String, {String, String, String, Int32?, Int32?}).new : nil
-      px_mutex = pixel_hash ? Mutex.new : nil
+      px_mutex = pixel_hash ? Sync::Mutex.new : nil
 
       scans = Parallel.map(files, jobs: jobs) do |file|
         scan_file(file, min_bytes: min_bytes, images_only: images_only, pixel_hash: pixel_hash, px_cache: px_cache, px_mutex: px_mutex)
@@ -305,7 +305,7 @@ module Facet
       bytes : Bytes,
       pixel_hash : Bool,
       px_cache : Hash(String, {String, String, String, Int32?, Int32?})? = nil,
-      px_mutex : Mutex? = nil,
+      px_mutex : Sync::Mutex? = nil,
     ) : {String, String, String, Int32?, Int32?}
       raw_hex = Digest::SHA256.hexdigest(bytes)
       if pixel_hash
@@ -338,7 +338,7 @@ module Facet
       images_only : Bool,
       pixel_hash : Bool,
       px_cache : Hash(String, {String, String, String, Int32?, Int32?})? = nil,
-      px_mutex : Mutex? = nil,
+      px_mutex : Sync::Mutex? = nil,
     ) : FileScan
       doc = Document.load(file, strict: false)
       root = doc.root
@@ -493,7 +493,7 @@ module Facet
       min_bytes : Int64,
       pixel_hash : Bool,
       px_cache : Hash(String, {String, String, String, Int32?, Int32?})? = nil,
-      px_mutex : Mutex? = nil,
+      px_mutex : Sync::Mutex? = nil,
     ) : ScannedImage?
       bytes = File.read(img_path).to_slice
       return if bytes.size.to_i64 < min_bytes

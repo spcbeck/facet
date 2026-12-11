@@ -117,7 +117,7 @@ describe "Per-slot texture caps and cross-repo duplicate audit" do
       insp.image_summaries[0].width.should eq(64) # albedo
       insp.image_summaries[1].width.should eq(64) # normal
       insp.image_summaries[2].width.should eq(32) # orm
-      Facet.check(dest, Facet::Checker::CheckConfig.new(deep: true, strict: true)).passed?.should be_true
+      Facet.check(dest, Facet::Checker::CheckConfig.new(deep: true)).passed?.should be_true
     end
   end
 

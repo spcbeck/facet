@@ -48,7 +48,7 @@ describe Facet::Transforms::Join do
         Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0]),
         Facet::Schema::Accessor.new(buffer_view: 1, component_type: 5126, count: 3, type: "VEC3"),
         Facet::Schema::Accessor.new(buffer_view: 2, component_type: 5123, count: 3, type: "SCALAR"),
-        Facet::Schema::Accessor.new(buffer_view: 3, component_type: 5126, count: 2, type: "SCALAR"),
+        Facet::Schema::Accessor.new(buffer_view: 3, component_type: 5126, count: 2, type: "SCALAR", min: [0.0], max: [1.0]),
         Facet::Schema::Accessor.new(buffer_view: 4, component_type: 5126, count: 2, type: "VEC3"),
       ],
       buffer_views: [

@@ -21,6 +21,7 @@ describe Facet::Transforms do
     bytes = bin.to_slice
 
     root = Facet::Schema::Root.new(
+      extensions_used: ["KHR_materials_transmission"],
       scene: 0,
       scenes: [Facet::Schema::Scene.new(nodes: [1])], # node 0 is orphaned!
       nodes: [
@@ -32,8 +33,8 @@ describe Facet::Transforms do
         Facet::Schema::Mesh.new(name: "UsedMesh", primitives: [Facet::Schema::Primitive.new(attributes: {"POSITION" => 0}, material: 1)]),
       ],
       accessors: [
-        Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3"),
-        Facet::Schema::Accessor.new(buffer_view: 1, component_type: 5126, count: 3, type: "VEC3"),
+        Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0]),
+        Facet::Schema::Accessor.new(buffer_view: 1, component_type: 5126, count: 3, type: "VEC3", min: [9.0, 9.0, 9.0], max: [9.0, 9.0, 9.0]),
       ],
       buffer_views: [
         Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: 36),
@@ -110,8 +111,8 @@ describe Facet::Transforms do
         ]),
       ],
       accessors: [
-        Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3"),
-        Facet::Schema::Accessor.new(buffer_view: 1, component_type: 5126, count: 3, type: "VEC3"),
+        Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0]),
+        Facet::Schema::Accessor.new(buffer_view: 1, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0]),
       ],
       buffer_views: [
         Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: 36),
@@ -223,6 +224,15 @@ describe Facet::Transforms do
     buf_bytes = bin.to_slice
 
     root = Facet::Schema::Root.new(
+      extensions_used: ["KHR_materials_variants"],
+      extensions: {
+        "KHR_materials_variants" => JSON::Any.new({
+          "variants" => JSON::Any.new([
+            JSON::Any.new({"name" => JSON::Any.new("V0")}),
+            JSON::Any.new({"name" => JSON::Any.new("V1")}),
+          ]),
+        }),
+      },
       scene: 0,
       scenes: [Facet::Schema::Scene.new(nodes: [0])],
       nodes: [Facet::Schema::Node.new(mesh: 0)],
@@ -242,7 +252,7 @@ describe Facet::Transforms do
           ),
         ]),
       ],
-      accessors: [Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3")],
+      accessors: [Facet::Schema::Accessor.new(buffer_view: 0, component_type: 5126, count: 3, type: "VEC3", min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 0.0])],
       buffer_views: [Facet::Schema::BufferView.new(buffer: 0, byte_offset: 0, byte_length: 36)],
       buffers: [Facet::Schema::Buffer.new(byte_length: buf_bytes.size)],
       materials: [

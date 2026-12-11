@@ -119,7 +119,7 @@ private def make_rich_mesh_glb(tex_width : Int32 = 64, tex_height : Int32 = 64) 
           Facet::Schema::Primitive.new(
             attributes: {"POSITION" => 5, "NORMAL" => 6, "TEXCOORD_0" => 7},
             indices: 4,
-            material: 0
+            material: 1
           ),
         ]
       ),
@@ -132,6 +132,7 @@ private def make_rich_mesh_glb(tex_width : Int32 = 64, tex_height : Int32 = 64) 
         ),
         normal_texture: Facet::Schema::NormalTextureInfo.new(index: 1)
       ),
+      Facet::Schema::Material.new(name: "AnimPlainMat"),
     ],
     textures: [
       Facet::Schema::Texture.new(source: 0),

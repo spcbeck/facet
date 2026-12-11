@@ -16,6 +16,15 @@ unsigned char* facet_img_decode_rgba(
     int* out_h
 );
 
+float* facet_decode_hdr(
+    const unsigned char* data,
+    int len,
+    int* out_w,
+    int* out_h
+);
+
+void facet_free_float(float* ptr);
+
 unsigned char* facet_img_resize_rgba(
     const unsigned char* src,
     int sw,
@@ -23,6 +32,16 @@ unsigned char* facet_img_resize_rgba(
     int dw,
     int dh,
     int filter_id
+);
+
+unsigned char* facet_img_resize_rgba_ex(
+    const unsigned char* src,
+    int sw,
+    int sh,
+    int dw,
+    int dh,
+    int filter_id,
+    int is_srgb
 );
 
 unsigned char* facet_img_encode_png(
