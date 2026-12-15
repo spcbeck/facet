@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-15
+
+### Added
+* **Native Windows (`windows-x86_64`) static build & release packaging (`ext/build_all.ps1`):** Added an MSVC `/MT` extension build script linking `vcpkg` static `libwebp` and `zlib`, a `windows-latest` CI matrix job, and a standalone `facet-v*-windows-x86_64.zip` release artifact verified with `dumpbin /dependents`.
+* **Visual QA & surface-baking demos (`assets/demo_qa_montage.png`, `assets/demo_bake_uv.png`):** Added montage and UV/bake visual previews and restructured `README.md` with quickstart terminal output, upfront benchmarks, platform notes, and Geode ecosystem context.
+
+### Changed
+* **Standalone static Linux & macOS release binaries (`scripts/build_static_macos.sh`, `ext/build_imgproc.sh`, `.github/workflows/release.yml`):** Switched `linux-x86_64` and `linux-arm64` release builds to static Alpine musl binaries (verified with `readelf -d`) and `darwin-arm64` release builds to statically link `libcrypto`, `libwebp`, `libsharpyuv`, `libpcre2-8`, and `libgc` (verified with `otool -L`).
+
+### Fixed
+* **Windows path normalization (`Document.resolve_uri_path`, `GodotImports`, `Optimize`, `Tex`, `Watch`, specs):** Fixed forward-slash vs. backslash prefix checks, case-insensitive Windows drive comparisons, `Signal` resets in `watch.cr`, and platform-safe spec assertions so all 188 specs pass on Windows.
+
+## [0.7.0] - 2026-12-11
+
 ### Added
 * **glTF 2.0 JSON schema, spec semantics & 21 KHR/EXT extension validators (`Facet::Checker`):** Added default structural/schema checks (`UNEXPECTED_PROPERTY` via `json_unmapped`, node matrix/TRS/invertibility/weights/skin checks, primitive mode/attribute types/counts/`POSITION` `min`/`max`/morph targets/`MESH_PRIMITIVE_GENERATED_TANGENT_SPACE`, material/sampler/camera/image checks, skin/animation checks in `src/facet/checker/schema_spec.cr`), `EXTENSION_UNDECLARED` / `EXTENSION_REQUIRED_MISSING` + 21 `KHR_*`/`EXT_*` extension validators (`src/facet/checker/extensions.cr`), and `--deep` binary checks for tangents, skin weights, animation timestamp monotonicity, and image MIME magic bytes (`src/facet/checker/deep.cr`).
 * **Cross-ecosystem feature comparison & benchmark harnesses (`bench/COMPARISON.md`, `bench/tools_src/`, `bench/setup.sh`, `bench/run.py`):** Added a 9-ecosystem feature matrix and live benchmarks comparing `facet` against `@gltf-transform/cli`, `gltfpack`, `gltf_validator`, Rust (`gltf` + `meshopt`), Python (`pygltflib` + `trimesh`), headless Blender (`bpy`), and ImageMagick, plus a `Benchmarks & Ecosystem Comparison` summary in `README.md`.
