@@ -584,21 +584,27 @@ module Facet
         raise ValidationError.new("External URI must be relative: #{uri}")
       end
 
-      base_abs = normalize_fs_path(File.expand_path(base_dir))
-      resolved = normalize_fs_path(File.expand_path(decoded, base_abs))
+      base_raw = File.expand_path(base_dir)
+      resolved_raw = File.expand_path(decoded, base_raw)
+      base_abs = normalize_fs_path(base_raw)
+      resolved = normalize_fs_path(resolved_raw)
       unless path_within_base?(resolved, base_abs)
         raise ValidationError.new("External URI escapes base directory: #{uri}")
       end
 
-      if File.exists?(resolved) && File.exists?(base_abs)
-        real_base = normalize_fs_path(File.realpath(base_abs))
-        real_resolved = normalize_fs_path(File.realpath(resolved))
+      if File.exists?(resolved_raw) && File.exists?(base_raw)
+        real_base = normalize_fs_path(File.realpath(base_raw))
+        real_resolved = normalize_fs_path(File.realpath(resolved_raw))
         unless path_within_base?(real_resolved, real_base)
           raise ValidationError.new("External URI resolves outside base directory via symlink: #{uri}")
         end
       end
 
-      resolved
+      {% if flag?(:win32) %}
+        resolved_raw.gsub('/', '\\')
+      {% else %}
+        resolved_raw
+      {% end %}
     end
 
     private def self.normalize_fs_path(path : String) : String
