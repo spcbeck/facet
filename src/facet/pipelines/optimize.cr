@@ -599,11 +599,18 @@ module Facet
         t0 = Time.instant
         pairs = [] of {String, String}
         if dest_root = output_dir
-          dir_roots = input_paths.select { |p| File.directory?(p) }.map { |p| Path[p].expand.to_s }
+          dir_roots = input_paths.select { |p| File.directory?(p) }.map { |p| Path[p].expand.to_s.gsub('\\', '/').chomp('/') }
           files.each do |src|
-            src_abs = Path[src].expand.to_s
-            matched_root = dir_roots.find { |r| src_abs.starts_with?(r + File::SEPARATOR) }
-            rel = matched_root ? Path[src_abs].relative_to(Path[matched_root]).to_s : File.basename(src)
+            src_abs = Path[src].expand.to_s.gsub('\\', '/')
+            matched_root = dir_roots.find do |r|
+              prefix = "#{r}/"
+              {% if flag?(:win32) %}
+                src_abs.downcase.starts_with?(prefix.downcase)
+              {% else %}
+                src_abs.starts_with?(prefix)
+              {% end %}
+            end
+            rel = matched_root ? src_abs[(matched_root.size + 1)..] : File.basename(src)
             pairs << {src, File.join(dest_root, rel)}
           end
         else

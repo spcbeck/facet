@@ -29,8 +29,10 @@ describe "CLI shell completions" do
       case shell
       when "bash"
         script.should contain("complete -o default -F _facet_completions facet")
-        bash_status = Process.run("bash", ["-n"], input: IO::Memory.new(script))
-        bash_status.success?.should be_true
+        {% unless flag?(:win32) %}
+          bash_status = Process.run("bash", ["-n"], input: IO::Memory.new(script))
+          bash_status.success?.should be_true
+        {% end %}
       when "zsh"
         script.should contain("#compdef facet")
       when "fish"

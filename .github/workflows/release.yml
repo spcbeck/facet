@@ -21,51 +21,53 @@ jobs:
           - os: ubuntu-24.04-arm
             target: linux-arm64
     runs-on: ${{ matrix.os }}
-    container:
-      image: crystallang/crystal:1.22-alpine
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install native dependencies and static archives
-        run: |
-          apk add --no-cache \
-            build-base \
-            g++ \
-            git \
-            findutils \
-            pkgconf \
-            gc-dev \
-            libwebp-dev \
-            libwebp-static \
-            zlib-static \
-            openssl-libs-static \
-            pcre2-static
-
-      - name: Build C/C++ native extensions
-        run: FACET_STATIC_WEBP=1 sh ext/build_all.sh --force
-
-      - name: Run specs
-        run: crystal spec
-
-      - name: Build static release binary
-        run: |
-          shards build --release --static --no-debug
-          if readelf -d bin/facet | grep -q '(NEEDED)'; then
-            echo "Error: bin/facet has dynamic NEEDED dependencies" >&2
-            readelf -d bin/facet >&2
-            exit 1
-          fi
-          ./bin/facet --version
-
-      - name: Package release archive
+      - name: Build, test, and package static binary in Alpine
         env:
           TAG_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
         run: |
           mkdir -p dist
-          ARCHIVE="facet-${TAG_NAME}-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$ARCHIVE" bin/facet README.md LICENSE
-          cd dist
-          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e TAG_NAME="$TAG_NAME" \
+            -e TARGET="$TARGET" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            crystallang/crystal:1.22-alpine \
+            sh -eu -c '
+              trap '\''chown -R "$HOST_UID:$HOST_GID" bin ext dist lib .shards 2>/dev/null || true'\'' EXIT
+              apk add --no-cache \
+                bash \
+                build-base \
+                g++ \
+                git \
+                findutils \
+                pkgconf \
+                gc-dev \
+                libwebp-dev \
+                libwebp-static \
+                zlib-static \
+                openssl-libs-static \
+                pcre2-static
+              FACET_STATIC_WEBP=1 sh ext/build_all.sh --force
+              crystal spec
+              shards build --release --static --no-debug
+              if readelf -d bin/facet | grep -q "(NEEDED)"; then
+                echo "Error: bin/facet has dynamic NEEDED dependencies" >&2
+                readelf -d bin/facet >&2
+                exit 1
+              fi
+              ./bin/facet --version
+              mkdir -p dist
+              ARCHIVE="facet-${TAG_NAME}-${TARGET}.tar.gz"
+              tar -czf "dist/$ARCHIVE" bin/facet README.md LICENSE
+              cd dist
+              sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+            '
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

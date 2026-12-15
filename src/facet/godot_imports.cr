@@ -492,13 +492,15 @@ module Facet
     end
 
     private def self.relative_posix(file_path : String, proj_root : String) : String
-      abs = Path[file_path].expand.to_s
-      root_abs = Path[proj_root].expand.to_s
-      if abs.starts_with?(root_abs + File::SEPARATOR)
-        abs[(root_abs.size + 1)..].gsub('\\', '/')
-      else
-        abs.gsub('\\', '/')
-      end
+      abs = Path[file_path].expand.to_s.gsub('\\', '/')
+      root_abs = Path[proj_root].expand.to_s.gsub('\\', '/').chomp('/')
+      prefix = "#{root_abs}/"
+      matched = {% if flag?(:win32) %}
+                  abs.downcase.starts_with?(prefix.downcase)
+                {% else %}
+                  abs.starts_with?(prefix)
+                {% end %}
+      matched ? abs[prefix.size..] : abs
     end
 
     private def self.discover_import_files(paths : Array(String), suffixes : Array(String)) : Array(String)

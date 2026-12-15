@@ -584,23 +584,38 @@ module Facet
         raise ValidationError.new("External URI must be relative: #{uri}")
       end
 
-      base_abs = File.expand_path(base_dir)
-      resolved = File.expand_path(decoded, base_abs)
-      base_prefix = base_abs.ends_with?(File::SEPARATOR) ? base_abs : "#{base_abs}#{File::SEPARATOR}"
-      unless resolved.starts_with?(base_prefix)
+      base_abs = normalize_fs_path(File.expand_path(base_dir))
+      resolved = normalize_fs_path(File.expand_path(decoded, base_abs))
+      unless path_within_base?(resolved, base_abs)
         raise ValidationError.new("External URI escapes base directory: #{uri}")
       end
 
       if File.exists?(resolved) && File.exists?(base_abs)
-        real_base = File.realpath(base_abs)
-        real_prefix = real_base.ends_with?(File::SEPARATOR) ? real_base : "#{real_base}#{File::SEPARATOR}"
-        real_resolved = File.realpath(resolved)
-        unless real_resolved.starts_with?(real_prefix)
+        real_base = normalize_fs_path(File.realpath(base_abs))
+        real_resolved = normalize_fs_path(File.realpath(resolved))
+        unless path_within_base?(real_resolved, real_base)
           raise ValidationError.new("External URI resolves outside base directory via symlink: #{uri}")
         end
       end
 
       resolved
+    end
+
+    private def self.normalize_fs_path(path : String) : String
+      norm = path.gsub('\\', '/')
+      {% if flag?(:win32) %}
+        norm = norm[4..] if norm.starts_with?("//?/")
+      {% end %}
+      norm.size > 1 ? norm.chomp('/') : norm
+    end
+
+    private def self.path_within_base?(resolved : String, base_abs : String) : Bool
+      base_prefix = base_abs.ends_with?('/') ? base_abs : "#{base_abs}/"
+      {% if flag?(:win32) %}
+        resolved.downcase.starts_with?(base_prefix.downcase)
+      {% else %}
+        resolved.starts_with?(base_prefix)
+      {% end %}
     end
 
     private def resolve_uri_path(base_dir : String, uri : String) : String
