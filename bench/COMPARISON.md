@@ -1,6 +1,6 @@
 # Cross-Ecosystem glTF 2.0 Tool Comparison & Benchmarks
 
-This document compares **`facet` v0.6.0** (Crystal + vendored `meshoptimizer`, `stb_image*`, `basis_universal`, and optional `libwebp`) against the most widely used glTF 2.0 CLI tool or library in each major programming ecosystem, combining a **feature matrix** with **measured benchmarks** run on the same machine.
+This document compares **`facet` v0.6.0** (current release is **v0.7.0**, which added `KHR_gaussian_splatting`, `KHR_physics_rigid_bodies`, XUASTC/UASTC HDR KTX2, and `meshoptimizer` 1.3 remesh/clusterlod; Crystal + vendored `meshoptimizer`, `stb_image*`, `basis_universal`, and optional `libwebp`) against the most widely used glTF 2.0 CLI tool or library in each major programming ecosystem, combining a **feature matrix** with **measured benchmarks** run on the same machine.
 
 ---
 

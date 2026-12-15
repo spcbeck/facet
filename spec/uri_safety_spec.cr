@@ -23,7 +23,16 @@ describe "External URI path traversal protection" do
       File.write(File.join(evil_dir, "secret.bin"), "EVIL")
 
       link_path = File.join(asset_dir, "linked_secret.bin")
-      File.symlink(secret_bin, link_path)
+      symlink_created = true
+      {% if flag?(:win32) %}
+        begin
+          File.symlink(secret_bin, link_path)
+        rescue File::Error
+          symlink_created = false
+        end
+      {% else %}
+        File.symlink(secret_bin, link_path)
+      {% end %}
 
       bad_uris = [
         "../secret.bin",
@@ -33,8 +42,8 @@ describe "External URI path traversal protection" do
         "https://example.com/a.png",
         "a%00b.bin",
         "../asset_evil/secret.bin",
-        "linked_secret.bin",
       ]
+      bad_uris << "linked_secret.bin" if symlink_created
 
       bad_uris.each do |uri|
         expect_raises(Facet::ValidationError) do

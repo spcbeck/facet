@@ -1,35 +1,96 @@
 # facet
 
-A fast, native **glTF 2.0 / GLB** library and 3D asset pipeline CLI written in Crystal with zero runtime Crystal shard dependencies, backed by vendored C/C++ libraries (`meshoptimizer`, `stb_image*`, `basis_universal`, and optional `libwebp`).
+A fast, standalone **glTF 2.0 / GLB** CLI and Crystal library for inspecting, validating, optimizing, baking, and visually diffing 3D game and web assets. Built in Crystal with vendored C/C++ libraries (`meshoptimizer`, `stb_image*`, `basis_universal`, and `libwebp`), every transformation output is verified against Khronos `gltf_validator` with **0 spec errors**.
 
-## Installation
+![facet Visual QA Montage](assets/demo_qa_montage.png)
 
-### Prebuilt binaries
+*Generated with `facet optimize` (50% simplification, tangents, 1K WebP, Meshopt compression) and `facet montage --diff --label-from-glb`.*
 
-Prebuilt archives for Linux (`x86_64`, `arm64`) and macOS (`arm64`) are published on **GitHub Releases** for tagged `v*` versions.
+## Why facet?
 
-### Build from source
+- **Single standalone binary:** ~9–14 MiB native executable for Windows (`x86_64`), macOS (Apple Silicon), and Linux (`x86_64`, `arm64`) with zero runtime dependencies.
+- **One pipeline from lint to QA:** Combines `inspect`, Khronos-verified `--deep` validation, CI budget gates (`--max-triangles`, `--config`, SARIF reports), Meshopt optimization/LODs, WebP/KTX2 texture cooking, CPU surface baking, and SSIM visual diffing.
+- **Fast on large batches:** Validates a 20-GLB (~100 MiB) directory in **27.81 ms** (**30.6× faster** than `gltf_validator`) and optimizes it in **435.61 ms** (**8.5× faster** than parallel `gltf-transform`).
+- **0 validator errors:** All container, geometry, material, skinning, and texture transforms pass Khronos `gltf_validator` cleanly.
 
-Build the vendored C/C++ static libraries (`ext/meshoptimizer`, `ext/imgproc`, and `ext/basisu` — with optional `libwebp` via `pkg-config`/Homebrew) once, then compile with Crystal `>= 1.22.0` (`--jobs N` multi-core parallel execution is enabled by default):
+## Quickstart
+
+Download the archive for your platform (`facet-v*-windows-x86_64.zip`, `facet-v*-darwin-arm64.tar.gz`, `facet-v*-linux-x86_64.tar.gz`, or `facet-v*-linux-arm64.tar.gz`) from [GitHub Releases](https://github.com/spcbeck/facet/releases), verify against `SHA256SUMS.txt`, and place `bin/facet` (`bin/facet.exe` on Windows) on your `PATH`.
+
+> **macOS note:** If you download the archive through a browser instead of `curl`/`gh`, clear Gatekeeper quarantine once with `xattr -d com.apple.quarantine ./facet`.
 
 ```sh
-sh ext/build_all.sh
-shards build --release
+# 1. Inspect geometry, draw calls, bounds, images, and estimated VRAM
+facet inspect DamagedHelmet.glb
+
+# 2. Validate glTF 2.0 structure, binary buffers, and asset budgets
+facet check DamagedHelmet.glb --deep --max-triangles 20k --max-draw-calls 5 --max-texture-size 2048 --require-pow2
+
+# 3. Simplify 50%, precompute tangents, cap textures to 1K WebP, apply Meshopt, and diff
+facet optimize DamagedHelmet.glb -o DamagedHelmet_opt.glb --simplify-ratio 0.5 --tangents --max-size 1024 --format webp --lossless-data --compress
+facet diff DamagedHelmet.glb DamagedHelmet_opt.glb
 ```
 
-The standalone binary is placed at `bin/facet`.
+<details>
+<summary>Example output on DamagedHelmet.glb</summary>
 
-### Use as a Crystal shard
+```text
+$ facet check DamagedHelmet.glb --deep --max-triangles 20k --max-draw-calls 5 --max-texture-size 2048 --require-pow2
+[PASS] DamagedHelmet.glb (0 error(s), 1 warning(s))
+  WARNING [MESH_PRIMITIVE_GENERATED_TANGENT_SPACE] meshes[0].primitives[0].material: Material requires a tangent space but primitive has no TANGENT attribute
 
-Add `facet` to your `shard.yml`:
+$ facet optimize DamagedHelmet.glb -o DamagedHelmet_opt.glb --simplify-ratio 0.5 --tangents --max-size 1024 --format webp --lossless-data --compress
+Optimized DamagedHelmet.glb -> DamagedHelmet_opt.glb
+  Size: 3.6 MiB -> 2.2 MiB (saved 1.4 MiB, 38.84%)
 
-```yaml
-dependencies:
-  facet:
-    github: spcbeck/facet
+$ facet diff DamagedHelmet.glb DamagedHelmet_opt.glb
+Diff: DamagedHelmet.glb -> DamagedHelmet_opt.glb
+
+  File size          3.6 MiB -> 2.2 MiB      -1.4 MiB (-38.84%)
+  Est. VRAM         80.0 MiB -> 20.0 MiB     -60.0 MiB (-75.0%)
+  Triangles            15452 -> 7726         -7726 (-50.0%)
+  Vertices             14556 -> 8532         -6024 (-41.38%)
+  Draw calls               1 -> 1            0 (0.0%)
+  Meshes                   1 -> 1            0 (0.0%)
+  Materials                1 -> 1            0 (0.0%)
+  Images                   5 -> 5            0 (0.0%)
+  Animations               0 -> 0            0
+  Dimensions     [1.89, 1.802, 2.0] -> [1.889, 1.8019, 1.9999]
 ```
 
-## CLI Usage
+</details>
+
+## Benchmarks & Ecosystem Comparison
+
+Measured on macOS (`Darwin arm64`, 10 cores, `runs=5`, `warmup=2`, `batch=10`) against `@gltf-transform/cli` v4.5.1 (TypeScript/Node.js), `gltfpack` v1.3 (C++), `gltf_validator` 2.0.0-dev.3.10 (Dart), `gltf`+`meshopt` (Rust), `pygltflib` & `trimesh` (Python), headless `Blender` 5.3.0 (`bpy`), and ImageMagick:
+
+| Benchmark | `facet` | Competitor Baseline(s) |
+| :--- | :---: | :--- |
+| **Inspect Heavy** (`DragonAttenuation.glb`, 6.11 MiB) | **7.76 ms** | `rust (gltf)` 4.84 ms · `pygltflib` 54.95 ms · `trimesh` 103.66 ms · `gltf-transform` 228.21 ms · `Blender` 825.85 ms |
+| **Validate Heavy** (`DragonAttenuation.glb`) | **13.89 ms** (`--deep`) | `gltf_validator` 163.02 ms (**11.7× faster**) |
+| **Pack** `.gltf → .glb` (`DamagedHelmet`) | **10.75 ms** | `gltfpack` 10.68 ms · `gltf-transform` 220.03 ms · `trimesh` 316.48 ms · `Blender` 1374.12 ms |
+| **Simplify 50% Heavy** (`DragonAttenuation.glb`) | **114.73 ms** (`2.76 MiB`) | `gltfpack` 84.64 ms (`2.67 MiB`) · `gltf-transform` 299.65 ms (`3.93 MiB`) · `Blender` 1749.83 ms (`4.05 MiB`) |
+| **Meshopt Compress** (`DragonAttenuation.glb`) | **106.42 ms** (`1.71 MiB`) | `gltf-transform` 306.94 ms (`1.80 MiB`, **2.9× faster**) · `gltfpack` 45.72 ms (`1.52 MiB`) |
+| **20-GLB Dir Validate** (~100 MiB) | **27.81 ms** | `gltf_validator` (multi-core) 850.83 ms (**30.6× faster**) |
+| **20-GLB Dir Optimize** (~100 MiB) | **435.61 ms** | `gltf-transform` parallel (P=10) 3693.19 ms (**8.5× faster**) / seq 10114.06 ms (**23.2× faster**) |
+| **Visual QA SSIM Diff** (1024px PNG) | **1275.58 ms** (`811.3 KiB`) | `magick compare` 1382.97 ms (`919.6 KiB`, **1.08× faster**) |
+| **Install Footprint** | **8.59 MiB** (single binary) | `@gltf-transform/cli` 43.11 MiB · Python venv 40.22 MiB · `gt`+`val`+`gp` combined 51.62 MiB |
+
+* See [`bench/COMPARISON.md`](bench/COMPARISON.md) for the full 9-tool feature matrix and all 23 benchmark tables (measured on `v0.6.0`), and [`bench/README.md`](bench/README.md) to reproduce locally (`./bench/setup.sh` && `./bench/run.py`).
+
+## Surface Baking & UV QA
+
+`facet` includes a CPU BVH raycaster for single-mesh surface baking (`ao`, `curvature`, `thickness`, `bent_normal`) and UV overlap/texel-density plotting with no GPU or DCC dependency:
+
+![facet UV Plot and Surface Baking](assets/demo_bake_uv.png)
+
+```sh
+facet uv-plot DragonAttenuation.glb -o dragon_uv.png --size 512 --material Dragon
+facet bake DragonAttenuation.glb -o baked/ --material Dragon --maps ao,curvature,bent_normal --size 512 --samples 32 --bleed 8
+facet montage dragon_uv.png baked/*_ao.png baked/*_curvature.png baked/*_bent_normal.png -o demo_bake_uv.png --cols 4 --tile-size 320x320 --labels "UV Plot,Baked Self-AO,Curvature,Bent Normal"
+```
+
+## Command Reference
 
 Run `facet help <command>` or `facet <command> --help` for full flags on any of the 39 subcommands (`-v`/`--version`, `-h`/`--help`).
 
@@ -182,7 +243,41 @@ facet montage before.png after.png -o sheet_qa.png --diff --label-from-glb befor
 facet godot-imports project/assets --config godot_rules.json --prune-orphans --jobs 8
 ```
 
-## Library Usage
+## Platform Support & Known Limitations
+
+- **Prebuilt standalone binaries:** Published for Windows (`windows-x86_64` `.zip`), macOS (`darwin-arm64`), and Linux (`linux-x86_64`, `linux-arm64`) on [GitHub Releases](https://github.com/spcbeck/facet/releases).
+- **Draco compression (`KHR_draco_mesh_compression`):** `facet` supports full encode and decode for `EXT_meshopt_compression` and `KHR_mesh_quantization`. Draco-compressed primitives have their buffer references preserved during non-destructive passes like `prune`, and are skipped with a warning during geometry transforms (`simplify`, `lod`, `join`, `weld`, `bake`, `tangents`, `quantize`, `compress`). See [`ROADMAP.md`](ROADMAP.md) for background and planned decode support.
+
+## Build from Source & Library Usage
+
+### Build from source
+
+Build the vendored C/C++ static libraries (`ext/meshoptimizer`, `ext/imgproc`, and `ext/basisu`, with optional `libwebp` via `pkg-config`/Homebrew) once, then compile with Crystal `>= 1.22.0` (`--jobs N` multi-core parallel execution is enabled by default):
+
+```sh
+sh ext/build_all.sh
+shards build --release
+```
+
+The standalone binary is placed at `bin/facet`. For a self-contained macOS release binary with Homebrew libraries statically linked, run `sh scripts/build_static_macos.sh`.
+
+On Windows (from a Visual Studio x64 Developer PowerShell with Crystal `>= 1.22.0` and `vcpkg`):
+
+```pwsh
+vcpkg install libwebp:x64-windows-static zlib:x64-windows-static
+pwsh -File ext/build_all.ps1
+shards build --release --static
+```
+
+### Use as a Crystal shard
+
+Add `facet` to your `shard.yml`:
+
+```yaml
+dependencies:
+  facet:
+    github: spcbeck/facet
+```
 
 ```crystal
 require "facet"
@@ -195,21 +290,6 @@ check = Facet.check("model.glb", Facet::Checker::CheckConfig.new(max_triangles: 
 abort "Budget failed" unless check.passed?
 ```
 
-## Benchmarks & Ecosystem Comparison
+## Part of the Geode Ecosystem
 
-Measured on macOS (`Darwin arm64`, 10 cores, `runs=5`, `warmup=2`, `batch=10`) against `@gltf-transform/cli` v4.5.1 (TypeScript/Node.js), `gltfpack` v1.3 (C++), `gltf_validator` 2.0.0-dev.3.10 (Dart), `gltf`+`meshopt` (Rust), `pygltflib` & `trimesh` (Python), headless `Blender` 5.3.0 (`bpy`), and ImageMagick:
-
-| Benchmark | `facet` | Competitor Baseline(s) |
-| :--- | :---: | :--- |
-| **Inspect Heavy** (`DragonAttenuation.glb`, 6.11 MiB) | **7.76 ms** | `rust (gltf)` 4.84 ms · `pygltflib` 54.95 ms · `trimesh` 103.66 ms · `gltf-transform` 228.21 ms · `Blender` 825.85 ms |
-| **Validate Heavy** (`DragonAttenuation.glb`) | **13.89 ms** (`--deep`) | `gltf_validator` 163.02 ms (**11.7× faster**) |
-| **Pack** `.gltf → .glb` (`DamagedHelmet`) | **10.75 ms** | `gltfpack` 10.68 ms · `gltf-transform` 220.03 ms · `trimesh` 316.48 ms · `Blender` 1374.12 ms |
-| **Simplify 50% Heavy** (`DragonAttenuation.glb`) | **114.73 ms** (`2.76 MiB`) | `gltfpack` 84.64 ms (`2.67 MiB`) · `gltf-transform` 299.65 ms (`3.93 MiB`) · `Blender` 1749.83 ms (`4.05 MiB`) |
-| **Meshopt Compress** (`DragonAttenuation.glb`) | **106.42 ms** (`1.71 MiB`) | `gltf-transform` 306.94 ms (`1.80 MiB`, **2.9× faster**) · `gltfpack` 45.72 ms (`1.52 MiB`) |
-| **20-GLB Dir Validate** (~100 MiB) | **27.81 ms** | `gltf_validator` (multi-core) 850.83 ms (**30.6× faster**) |
-| **20-GLB Dir Optimize** (~100 MiB) | **435.61 ms** | `gltf-transform` parallel (P=10) 3693.19 ms (**8.5× faster**) / seq 10114.06 ms (**23.2× faster**) |
-| **Visual QA SSIM Diff** (1024px PNG) | **1275.58 ms** (`811.3 KiB`) | `magick compare` 1382.97 ms (`919.6 KiB`, **1.08× faster**) |
-| **Install Footprint** | **8.65 MiB** (single binary) | `@gltf-transform/cli` 43.11 MiB · Python venv 40.22 MiB · `gt`+`val`+`gp` combined 51.62 MiB |
-
-* Every `facet` transformation output (`pack`, `unpack`, `prune`, `dedup`, `normalize`, `resize`, `webp`, `weld`, `optimize`, `simplify`, `compress`, `join`, `tangents`, `collider`, `scene`) is verified against Khronos `gltf_validator` with **`0` spec errors**.
-* See [`bench/COMPARISON.md`](bench/COMPARISON.md) for the full 9-tool feature matrix and all 23 benchmark tables, and [`bench/README.md`](bench/README.md) to reproduce locally (`./bench/setup.sh` && `./bench/run.py`).
+`facet` works standalone, and also serves as the 3D/glTF engine inside [`geode`](https://github.com/spcbeck/geode), a unified asset pipeline orchestrator for Godot 4 and web projects that coordinates 3D meshes, PBR textures, 2D atlases, audio, shaders, and CI regression diffs from one `geode.yml` manifest.

@@ -10,5 +10,8 @@ bench/.work/
 bench/results.json
 ext/**/*.o
 ext/**/*.a
+ext/**/*.obj
+ext/**/*.lib
+ext/basisu/obj/
 ext/imgproc/libwebp.ldflags
 ext/basisu/libbasisu.flags

@@ -1,12 +1,21 @@
 require "digest/sha256"
 
 module Facet
-  {% if file_exists?("#{__DIR__}/../../ext/imgproc/libwebp.ldflags") %}
-    {% webp_flags = read_file("#{__DIR__}/../../ext/imgproc/libwebp.ldflags").strip %}
-    @[Link(ldflags: {{ ("#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a " + webp_flags).strip }})]
+  {% if flag?(:win32) %}
+    {% if file_exists?("#{__DIR__}/../../ext/imgproc/libwebp.ldflags") %}
+      {% webp_flags = read_file("#{__DIR__}/../../ext/imgproc/libwebp.ldflags").strip %}
+      @[Link(ldflags: {{ ("\"#{__DIR__}/../../ext/imgproc/facet_imgproc.lib\" " + webp_flags).strip }})]
+    {% else %}
+      @[Link(ldflags: "\"#{__DIR__}/../../ext/imgproc/facet_imgproc.lib\"")]
+    {% end %}
   {% else %}
-    @[Link(ldflags: "#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a")]
-    @[Link("webp")]
+    {% if file_exists?("#{__DIR__}/../../ext/imgproc/libwebp.ldflags") %}
+      {% webp_flags = read_file("#{__DIR__}/../../ext/imgproc/libwebp.ldflags").strip %}
+      @[Link(ldflags: {{ ("#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a " + webp_flags).strip }})]
+    {% else %}
+      @[Link(ldflags: "#{__DIR__}/../../ext/imgproc/libfacet_imgproc.a")]
+      @[Link("webp")]
+    {% end %}
   {% end %}
   lib LibImgproc
     fun facet_img_has_libwebp : Int32

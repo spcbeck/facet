@@ -59,9 +59,14 @@ jobs:
         os:
           - ubuntu-latest
           - macos-latest
+          - windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Configure MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
 
       - uses: crystal-lang/install-crystal@v1
 
@@ -76,7 +81,21 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install webp pkg-config
 
-      - name: Cache native static archives
+      - name: Cache vcpkg static packages (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed/x64-windows-static
+          key: windows-vcpkg-webp-zlib-v1
+
+      - name: Install native dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libwebp:x64-windows-static zlib:x64-windows-static
+
+      - name: Cache native static archives (Unix)
+        if: runner.os != 'Windows'
         uses: actions/cache@v4
         with:
           path: |
@@ -87,8 +106,26 @@ jobs:
             ext/basisu/libbasisu.flags
           key: ${{ runner.os }}-ext-${{ hashFiles('ext/**') }}
 
-      - name: Build C/C++ native extensions
+      - name: Cache native static archives (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ext/meshoptimizer/meshoptimizer.lib
+            ext/imgproc/facet_imgproc.lib
+            ext/imgproc/libwebp.ldflags
+            ext/basisu/facet_basisu.lib
+            ext/basisu/libbasisu.flags
+          key: ${{ runner.os }}-ext-${{ hashFiles('ext/**') }}
+
+      - name: Build C/C++ native extensions (Unix)
+        if: runner.os != 'Windows'
         run: sh ext/build_all.sh
+
+      - name: Build C/C++ native extensions (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -File ext/build_all.ps1
 
       - name: Check compiler warnings
         run: crystal build --no-codegen --warnings all src/facet/cli_main.cr
@@ -96,7 +133,15 @@ jobs:
       - name: Run specs
         run: crystal spec
 
-      - name: Build release binary
+      - name: Build release binary (Unix)
+        if: runner.os != 'Windows'
         run: |
           shards build --release
           ./bin/facet --version
+
+      - name: Build release binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          shards build --release --static
+          .\bin\facet.exe --version

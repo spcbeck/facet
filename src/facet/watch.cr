@@ -177,8 +177,10 @@ module Facet
           end
         end
       ensure
-        Signal::INT.reset
-        Signal::TERM.reset
+        {% unless flag?(:win32) %}
+          Signal::INT.reset
+          Signal::TERM.reset
+        {% end %}
       end
 
       if interrupted

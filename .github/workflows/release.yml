@@ -4,12 +4,13 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  build-linux:
     name: Build (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -19,47 +20,52 @@ jobs:
             target: linux-x86_64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          - os: macos-latest
-            target: darwin-arm64
     runs-on: ${{ matrix.os }}
+    container:
+      image: crystallang/crystal:1.22-alpine
     steps:
       - uses: actions/checkout@v4
 
-      - uses: crystal-lang/install-crystal@v1
-
-      - name: Install native dependencies (Linux)
-        if: runner.os == 'Linux'
+      - name: Install native dependencies and static archives
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          sudo apt-get install -y libwebp-dev pkg-config
-
-      - name: Install native dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install webp pkg-config
+          apk add --no-cache \
+            build-base \
+            g++ \
+            git \
+            findutils \
+            pkgconf \
+            gc-dev \
+            libwebp-dev \
+            libwebp-static \
+            zlib-static \
+            openssl-libs-static \
+            pcre2-static
 
       - name: Build C/C++ native extensions
-        run: sh ext/build_all.sh
+        run: FACET_STATIC_WEBP=1 sh ext/build_all.sh --force
 
       - name: Run specs
         run: crystal spec
 
-      - name: Build release binary
+      - name: Build static release binary
         run: |
-          shards build --release
+          shards build --release --static --no-debug
+          if readelf -d bin/facet | grep -q '(NEEDED)'; then
+            echo "Error: bin/facet has dynamic NEEDED dependencies" >&2
+            readelf -d bin/facet >&2
+            exit 1
+          fi
           ./bin/facet --version
 
       - name: Package release archive
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          ARCHIVE="facet-${{ github.ref_name }}-${{ matrix.target }}.tar.gz"
+          ARCHIVE="facet-${TAG_NAME}-${{ matrix.target }}.tar.gz"
           tar -czf "dist/$ARCHIVE" bin/facet README.md LICENSE
           cd dist
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
-          else
-            shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
-          fi
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -67,9 +73,104 @@ jobs:
           name: dist-${{ matrix.target }}
           path: dist/*
 
+  build-macos:
+    name: Build (darwin-arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+
+      - name: Install native dependencies
+        run: brew install webp pkg-config pcre2 bdw-gc openssl@3
+
+      - name: Run specs
+        run: |
+          FACET_STATIC_WEBP=1 sh ext/build_all.sh --force
+          crystal spec
+
+      - name: Build standalone release binary
+        run: sh scripts/build_static_macos.sh
+
+      - name: Package release archive
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          ARCHIVE="facet-${TAG_NAME}-darwin-arm64.tar.gz"
+          tar -czf "dist/$ARCHIVE" bin/facet README.md LICENSE
+          cd dist
+          shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin-arm64
+          path: dist/*
+
+  build-windows:
+    name: Build (windows-x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - uses: crystal-lang/install-crystal@v1
+
+      - name: Cache vcpkg static packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_INSTALLATION_ROOT }}/installed/x64-windows-static
+          key: windows-vcpkg-webp-zlib-v1
+
+      - name: Install native dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libwebp:x64-windows-static zlib:x64-windows-static
+
+      - name: Build C/C++ native extensions
+        shell: pwsh
+        run: pwsh -File ext/build_all.ps1 -Force
+
+      - name: Run specs
+        run: crystal spec
+
+      - name: Build standalone release binary
+        shell: pwsh
+        run: |
+          shards build --release --static --no-debug
+          $deps = (& dumpbin /dependents bin\facet.exe) -join "`n"
+          Write-Host $deps
+          if ($deps -match '(?i)(VCRUNTIME|MSVCP|UCRTBASE|WEBP|SHARPYUV|ZLIB|CRYPTO|SSL|PCRE2|GC)[^\s]*\.dll') {
+            throw "Unexpected dynamic DLL dependency detected: $($Matches[0])"
+          }
+          .\bin\facet.exe --version
+          .\bin\facet.exe --help | Select-Object -First 5
+
+      - name: Package release archive
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $archive = "facet-$($env:TAG_NAME)-windows-x86_64.zip"
+          Compress-Archive -Path bin\facet.exe, README.md, LICENSE -DestinationPath "dist\$archive" -Force
+          $hash = (Get-FileHash "dist\$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText("dist\${archive}.sha256", "$hash  $archive`n", $utf8NoBom)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x86_64
+          path: dist/*
+
   release:
     name: Publish GitHub Release
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +189,7 @@ jobs:
           cat *.sha256 > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" \
             *.tar.gz \
+            *.zip \
             SHA256SUMS.txt \
             --title "$GITHUB_REF_NAME" \
             --generate-notes

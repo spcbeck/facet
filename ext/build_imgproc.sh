@@ -16,13 +16,23 @@ WEBP_CFLAGS=""
 WEBP_LDFLAGS=""
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libwebp 2>/dev/null; then
   WEBP_CFLAGS="-DFACET_HAVE_LIBWEBP $(pkg-config --cflags libwebp)"
-  WEBP_LDFLAGS="$(pkg-config --libs libwebp)"
+  if [ "${FACET_STATIC_WEBP:-0}" = "1" ]; then
+    WEBP_LDFLAGS="$(pkg-config --static --libs libwebp)"
+  else
+    WEBP_LDFLAGS="$(pkg-config --libs libwebp)"
+  fi
 elif [ -d "/opt/homebrew/opt/webp/include" ]; then
   WEBP_CFLAGS="-DFACET_HAVE_LIBWEBP -I/opt/homebrew/opt/webp/include"
   WEBP_LDFLAGS="-L/opt/homebrew/opt/webp/lib -lwebp"
+  if [ "${FACET_STATIC_WEBP:-0}" = "1" ]; then
+    WEBP_LDFLAGS="$WEBP_LDFLAGS -lsharpyuv"
+  fi
 elif [ -d "/usr/local/opt/webp/include" ]; then
   WEBP_CFLAGS="-DFACET_HAVE_LIBWEBP -I/usr/local/opt/webp/include"
   WEBP_LDFLAGS="-L/usr/local/opt/webp/lib -lwebp"
+  if [ "${FACET_STATIC_WEBP:-0}" = "1" ]; then
+    WEBP_LDFLAGS="$WEBP_LDFLAGS -lsharpyuv"
+  fi
 fi
 
 ZLIB_CFLAGS=""
