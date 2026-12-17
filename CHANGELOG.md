@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+### Added
+* **PBR texture slot binding without Blender (`Facet::Transforms::MaterialBind`, `mat`, `replace-image`):** Added `--set-texture`, `--bind-slot`, `--bind-orm`, and `--orm-ao`/`--orm-roughness`/`--orm-metallic`/`--orm-format` flags to embed images/samplers/textures onto previously untextured material slots (`baseColorTexture`, `normalTexture`, `metallicRoughnessTexture`, `occlusionTexture`, `emissiveTexture`) with optional inline ORM channel packing.
+* **Material & node preservation rules (`optimize`, `join`, `dedup`, `atlas`, `prune`, `lod`):** Added glob-aware `--preserve-material` and `--preserve-node` filtering across `dedup`, `join`, `atlas`, `optimize`, and `prune` so matching materials and node subtrees are never collapsed, re-atlased, merged, or pruned.
+* **Pivot, grounding & material-convention checks (`Facet::Checker`, `Facet::BudgetConfig`, `check`):** Added `--min-y`, `--max-y`, `--y-tol`, `--center-x-tol`, `--center-z-tol`, `--require-material-prefix`, `--forbid-untextured-materials`, and `--allow-untextured-material`/`--allow-untextured-materials` CLI flags and budget manifest fields.
+* **Montage layout & fitting upgrades (`Facet::Transforms::Montage`, `montage`):** Added `--cols auto` grid selection, `--fit contain|cover|stretch` aspect-preserving cell fitting for `--tile-size`, and automatic multi-line label/title scaling, wrapping, and truncation.
+
 ## [0.7.1] - 2026-12-15
 
 ### Added
