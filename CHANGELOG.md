@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
+### Added
+* **UV channel inspection (`Facet::Inspector`, `inspect`):** Added `uv_channels` to `Inspector::Report` and `Inspector::MeshSummary` (both standard and fast inspect modes) and surfaced UV channel counts in `facet inspect` text (`UV channels: N`, `uvs=N`) and JSON output.
+* **Missing referenced `TEXCOORD_<n>` check (`Facet::Checker`):** Added `MESH_PRIMITIVE_TOO_FEW_TEXCOORDS` validation when a primitive's material explicitly references `texCoord > 0` (such as `occlusionTexture.texCoord: 1`) without a matching `TEXCOORD_<n>` attribute on the primitive.
+
+### Fixed
+* **Multi-UV preservation during simplification (`Facet::Transforms::Simplify`):** Updated `pack_simplify_attributes` to pack all `TEXCOORD_n` VEC2 attributes (up to meshoptimizer's 32-float limit) instead of only `TEXCOORD_0`, so UV2 chart seams and baked AO coordinates are weighted during `meshopt_simplifyWithAttributes`.
+* **Normal-map `texCoord` lookup during tangent generation (`Facet::Transforms::Tangents`):** Respected `normalTexture.texCoord` (and `KHR_texture_transform.texCoord` on `normalTexture`) rather than hardcoding `TEXCOORD_0`.
+* **Preserving `texCoord`, `extensions`, and `extras` on slot rebinding (`Facet::Transforms::MaterialBind`):** Retained existing `texCoord`, `extensions`, and `extras` metadata when re-binding material texture slots (including `occlusionTexture`).
+
 ## [0.8.0] - 2026-12-16
 
 ### Added
