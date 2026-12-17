@@ -19,7 +19,7 @@ module Facet
           normalize <input> -o <out>   Center, ground (--ground), and scale scene bounds
           resize <input> -o <output>   Resize and/or convert embedded/external raster textures
           tex <input...> [options]     Resize, renormalize normals, or convert standalone image files
-          replace-image <in> -o <out>  Swap embedded image(s) in place without unpacking
+          replace-image <in> -o <out>  Swap or bind embedded material slot image(s)
           orm-pack -o <output>         Pack AO/Roughness/Metallic maps into an ORM texture
           bake <in> -o <out>           Bake single-mesh AO, curvature, thickness, and bent-normal maps
           weld <input> -o <output>     Merge duplicate vertices and rebuild indexed meshes
@@ -41,7 +41,7 @@ module Facet
           anim <input> -o <output>     Drop/rename clips, strip channels, resample keyframes
           diff <before> <after>        Compare geometry, draw calls, bounds, VRAM, and names
           audit-dups <path...>         Find duplicate embedded images & meshes across files
-          mat <input> [options]        List or batch-patch GLB material factors & extensions
+          mat <input> [options]        List, patch factors/extensions, or bind PBR textures
           montage <img...> -o <out>    Stitch raster images into a labeled grid montage (--diff supported)
           img-diff <before> <after>    Compare renders (SSIM, FG-SSIM, PSNR, changed %, thermal heatmap)
           uv-plot <input> -o <out>     Render TEXCOORD_0 wireframe/overlap PNG and UV/texel-density metrics

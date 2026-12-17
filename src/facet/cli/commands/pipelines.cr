@@ -73,13 +73,17 @@ module Facet
       cmd.parser.on("--join-keep-nodes", "Keep empty source mesh nodes when joining") { join_keep_nodes = true; cli_set << "join_keep_nodes" }
       cmd.parser.on("--keep-largest-name", "Name each merged node after the highest-triangle source node in its scene") { join_keep_largest_name = true; cli_set << "join_keep_largest_name" }
       cmd.parser.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX from join (repeatable)") { |v| join_preserve_prefixes << v; cli_set << "preserve_prefixes" }
-      cmd.parser.on("--preserve-node NAME", "Protect named node subtree from join (repeatable)") { |v| join_preserve_nodes << v; cli_set << "preserve_nodes" }
+      cmd.parser.on("--preserve-node GLOB", "Protect node subtrees matching GLOB from dedup/join/prune (repeatable)") { |v| join_preserve_nodes << v; cli_set << "preserve_nodes" }
       cmd.parser.on("--preserve-glob GLOB", "Protect node subtrees whose name matches GLOB from join (repeatable)") { |v| join_preserve_globs << v; cli_set << "preserve_globs" }
       cmd.parser.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
         v.split(',').each { |item| s = item.strip; join_preserve_markers << s unless s.empty? }
         cli_set << "preserve_markers"
       end
-      cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from join") do |v|
+      cmd.parser.on("--preserve-material GLOB", "Protect material name or glob from dedup/join/prune (repeatable)") do |v|
+        join_preserve_materials << v unless v.empty?
+        cli_set << "preserve_materials"
+      end
+      cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from dedup/join/prune") do |v|
         v.split(',').each { |item| s = item.strip; join_preserve_materials << s unless s.empty? }
         cli_set << "preserve_materials"
       end
@@ -418,10 +422,14 @@ module Facet
       cmd.parser.on("--no-weld", "Do not weld positions before simplifying") { weld = false; cli_set << "weld" }
       cmd.parser.on("--join", "Merge static meshes sharing materials per tier") { join = true; cli_set << "join" }
       cmd.parser.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX during --join (repeatable)") { |v| preserve_prefixes << v; cli_set << "preserve_prefixes" }
-      cmd.parser.on("--preserve-node NAME", "Protect named node subtree during --join (repeatable)") { |v| preserve_nodes << v; cli_set << "preserve_nodes" }
+      cmd.parser.on("--preserve-node GLOB", "Protect node subtrees matching GLOB during --join (repeatable)") { |v| preserve_nodes << v; cli_set << "preserve_nodes" }
       cmd.parser.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
         v.split(',').each { |item| s = item.strip; preserve_markers << s unless s.empty? }
         cli_set << "preserve_markers"
+      end
+      cmd.parser.on("--preserve-material GLOB", "Protect material name or glob during --join (repeatable)") do |v|
+        preserve_materials << v unless v.empty?
+        cli_set << "preserve_materials"
       end
       cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from join") do |v|
         v.split(',').each { |item| s = item.strip; preserve_materials << s unless s.empty? }

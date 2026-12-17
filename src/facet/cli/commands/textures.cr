@@ -93,6 +93,8 @@ module Facet
     private def self.run_replace_image(args : Array(String), stdout : IO, stderr : IO) : Int32
       image_pairs = [] of {String, String}
       material_slots = [] of Transforms::MaterialSlotReplacement
+      bind_slots = [] of Transforms::SlotBindingSpec
+      bind_orms = [] of Transforms::OrmBindingSpec
       renames = Hash(String, String).new
       single_target : String? = nil
       single_with : String? = nil
@@ -118,6 +120,18 @@ module Facet
         material_slots << Transforms::MaterialSlotReplacement.new(mat_glob, slot, file_path)
       rescue ex : ValidationError
         cmd.fail(ex.message || "Invalid --material-slot specification '#{v}'")
+      end
+      cmd.parser.on("--bind-slot SPEC", "Bind image to MAT_GLOB:SLOT=FILE even when untextured (repeatable; slots: basecolor, normal, orm, metallic_roughness, occlusion, emissive)") do |v|
+        mat_glob, slot, file_path = MaterialSlots.parse_bind_slot_spec(v)
+        bind_slots << Transforms::SlotBindingSpec.new(mat_glob, slot, file_path)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --bind-slot specification '#{v}'")
+      end
+      cmd.parser.on("--bind-orm SPEC", "Pack AO/roughness/metallic inline and bind to MAT_GLOB (e.g. 'Car*:ao=ao.png,roughness=r.png,metallic=m.png')") do |v|
+        mat_glob, ao_p, rough_p, metal_p = MaterialSlots.parse_bind_orm_spec(v)
+        bind_orms << Transforms::OrmBindingSpec.new(mat_glob, ao_path: ao_p, roughness_path: rough_p, metallic_path: metal_p)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --bind-orm specification '#{v}'")
       end
       cmd.parser.on("--target TARGET", "Single image name or index to replace") { |v| single_target = v }
       cmd.parser.on("--with FILE", "Replacement image file path (used with --target)") { |v| single_with = v }
@@ -166,8 +180,8 @@ module Facet
 
       dest = cmd.output_path
       positional = cmd.positional
-      if positional.size != 1 || (!in_place && (dest.nil? || dest.empty?)) || (in_place && !dest.nil?) || (replacements.empty? && material_slots.empty?)
-        stderr.puts "Usage: facet replace-image <input> (-o <output> | --in-place) (--image TARGET=FILE | --material-slot MAT_GLOB:SLOT=FILE | --target NAME_OR_INDEX --with FILE)"
+      if positional.size != 1 || (!in_place && (dest.nil? || dest.empty?)) || (in_place && !dest.nil?) || (replacements.empty? && material_slots.empty? && bind_slots.empty? && bind_orms.empty?)
+        stderr.puts "Usage: facet replace-image <input> (-o <output> | --in-place) (--image TARGET=FILE | --material-slot MAT_GLOB:SLOT=FILE | --bind-slot MAT_GLOB:SLOT=FILE | --bind-orm SPEC | --target NAME_OR_INDEX --with FILE)"
         return 2
       end
 
@@ -180,6 +194,8 @@ module Facet
       opts = Transforms::ReplaceImageOptions.new(
         replacements: replacements,
         material_slots: material_slots,
+        bind_slots: bind_slots,
+        bind_orms: bind_orms,
         preserve_format: preserve_format,
         lossless: lossless,
         quality: quality
@@ -188,13 +204,18 @@ module Facet
       if cmd.json_mode?
         stdout.puts report.to_json
       else
-        stdout.puts "Replaced #{report.images_replaced} image(s) in #{positional[0]} -> #{out_file}"
+        stdout.puts "Updated #{positional[0]} -> #{out_file} (replaced=#{report.images_replaced}, bound=#{report.slots_bound})"
         report.replacements.each do |rep|
           old_dims = (rep.old_width && rep.old_height) ? "#{rep.old_width}x#{rep.old_height}" : "?x?"
           new_dims = (rep.new_width && rep.new_height) ? "#{rep.new_width}x#{rep.new_height}" : "?x?"
           label = rep.old_name || "image_#{rep.index}"
           slots_str = rep.material_slots.empty? ? "" : " [#{rep.material_slots.join(", ")}]"
           stdout.puts "  [#{rep.index}] #{label}#{slots_str}: #{old_dims} #{rep.old_mime} (#{format_bytes(rep.old_bytes)}) -> #{new_dims} #{rep.new_mime} (#{format_bytes(rep.new_bytes)})"
+        end
+        report.bound_slots.each do |bs|
+          dims = (bs.width && bs.height) ? "#{bs.width}x#{bs.height}" : "?x?"
+          mat_lbl = bs.material_name || "mat_#{bs.material_index}"
+          stdout.puts "  Bound [#{mat_lbl}:#{bs.slot}] -> tex=#{bs.texture_index} img=#{bs.image_index} (#{dims} #{bs.mime_type}, #{format_bytes(bs.byte_size)})"
         end
         stdout.puts "  Payload: #{format_bytes(report.bytes_before)} -> #{format_bytes(report.bytes_after)}"
       end
@@ -213,6 +234,7 @@ module Facet
       join = true
       include_untextured = true
       preserve_materials = [] of String
+      preserve_nodes = [] of String
 
       cmd = CommandParser.new("atlas", "Usage: facet atlas <input.glb|gltf> -o <output.glb|gltf> [options]")
       cmd.add_output
@@ -233,7 +255,11 @@ module Facet
       cmd.parser.on("--lossy", "Encode WebP baseColor/emissive atlas using --quality") { lossless = false }
       cmd.parser.on("--no-join", "Skip post-atlas static mesh joining") { join = false }
       cmd.parser.on("--no-untextured", "Exclude untextured solid-color materials from atlas merging") { include_untextured = false }
-      cmd.parser.on("--preserve-material NAME", "Exclude material name or index from atlas merging (repeatable)") { |v| preserve_materials << v }
+      cmd.parser.on("--preserve-material GLOB", "Exclude material glob, name, or index from atlas merging (repeatable)") { |v| preserve_materials << v unless v.empty? }
+      cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from atlas merging") do |v|
+        v.split(',').each { |item| s = item.strip; preserve_materials << s unless s.empty? }
+      end
+      cmd.parser.on("--preserve-node GLOB", "Keep nodes matching GLOB and their materials out of the atlas and post-atlas join (repeatable)") { |v| preserve_nodes << v unless v.empty? }
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
         return code
@@ -254,7 +280,8 @@ module Facet
         lossless: lossless,
         join: join,
         include_untextured: include_untextured,
-        preserve_materials: preserve_materials
+        preserve_materials: preserve_materials,
+        preserve_nodes: preserve_nodes
       )
       rep = Facet.atlas(positional[0], dest, opts)
       if cmd.json_mode?

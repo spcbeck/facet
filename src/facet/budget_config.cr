@@ -39,6 +39,14 @@ module Facet
       property max_splats : String | Int64?
       property forbid_uncompressed_splats : Bool?
       property require_physics_collider : Bool?
+      property min_y : Float64?
+      property max_y : Float64?
+      property y_tol : Float64?
+      property center_x_tol : Float64?
+      property center_z_tol : Float64?
+      property require_material_prefixes : Hash(String, Int32) | Array(String)?
+      property forbid_untextured_materials : Bool?
+      property allow_untextured_materials : Array(String)?
 
       def initialize(
         @match : String? = nil,
@@ -75,6 +83,14 @@ module Facet
         @max_splats : String | Int64? = nil,
         @forbid_uncompressed_splats : Bool? = nil,
         @require_physics_collider : Bool? = nil,
+        @min_y : Float64? = nil,
+        @max_y : Float64? = nil,
+        @y_tol : Float64? = nil,
+        @center_x_tol : Float64? = nil,
+        @center_z_tol : Float64? = nil,
+        @require_material_prefixes : Hash(String, Int32) | Array(String)? = nil,
+        @forbid_untextured_materials : Bool? = nil,
+        @allow_untextured_materials : Array(String)? = nil,
       )
       end
     end
@@ -174,6 +190,14 @@ module Facet
       max_splats = cli_set.includes?("max_splats") ? cli_overrides.max_splats : parse_count_opt(merged.max_splats)
       forbid_uncomp_splats = cli_set.includes?("forbid_uncompressed_splats") ? cli_overrides.forbid_uncompressed_splats? : (merged.forbid_uncompressed_splats == true)
       req_phys = cli_set.includes?("require_physics_collider") ? cli_overrides.require_physics_collider? : (merged.require_physics_collider == true)
+      min_y = cli_set.includes?("min_y") ? cli_overrides.min_y : merged.min_y
+      max_y = cli_set.includes?("max_y") ? cli_overrides.max_y : merged.max_y
+      y_tol = cli_set.includes?("y_tol") ? cli_overrides.y_tol : (merged.y_tol || cli_overrides.y_tol)
+      cx_tol = cli_set.includes?("center_x_tol") ? cli_overrides.center_x_tol : merged.center_x_tol
+      cz_tol = cli_set.includes?("center_z_tol") ? cli_overrides.center_z_tol : merged.center_z_tol
+      req_mat_pref = cli_set.includes?("require_material_prefixes") ? cli_overrides.require_material_prefixes : parse_node_prefixes_opt(merged.require_material_prefixes)
+      forbid_untex = cli_set.includes?("forbid_untextured_materials") ? cli_overrides.forbid_untextured_materials? : (merged.forbid_untextured_materials == true)
+      allow_untex = cli_set.includes?("allow_untextured_materials") ? cli_overrides.allow_untextured_materials : (merged.allow_untextured_materials || [] of String)
 
       Checker::CheckConfig.new(
         max_triangles: max_tris,
@@ -207,7 +231,15 @@ module Facet
         include_metrics: inc_metrics,
         max_splats: max_splats,
         forbid_uncompressed_splats: forbid_uncomp_splats,
-        require_physics_collider: req_phys
+        require_physics_collider: req_phys,
+        min_y: min_y,
+        max_y: max_y,
+        y_tol: y_tol,
+        center_x_tol: cx_tol,
+        center_z_tol: cz_tol,
+        require_material_prefixes: req_mat_pref,
+        forbid_untextured_materials: forbid_untex,
+        allow_untextured_materials: allow_untex
       )
     end
 
@@ -249,6 +281,14 @@ module Facet
       dst.max_splats = src.max_splats unless src.max_splats.nil?
       dst.forbid_uncompressed_splats = src.forbid_uncompressed_splats unless src.forbid_uncompressed_splats.nil?
       dst.require_physics_collider = src.require_physics_collider unless src.require_physics_collider.nil?
+      dst.min_y = src.min_y unless src.min_y.nil?
+      dst.max_y = src.max_y unless src.max_y.nil?
+      dst.y_tol = src.y_tol unless src.y_tol.nil?
+      dst.center_x_tol = src.center_x_tol unless src.center_x_tol.nil?
+      dst.center_z_tol = src.center_z_tol unless src.center_z_tol.nil?
+      dst.require_material_prefixes = src.require_material_prefixes unless src.require_material_prefixes.nil?
+      dst.forbid_untextured_materials = src.forbid_untextured_materials unless src.forbid_untextured_materials.nil?
+      dst.allow_untextured_materials = src.allow_untextured_materials unless src.allow_untextured_materials.nil?
     end
 
     private def self.parse_node_prefixes_opt(val : Hash(String, Int32) | Array(String)?) : Hash(String, Int32)

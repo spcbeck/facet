@@ -224,7 +224,11 @@ module Facet
           remove_empty_joined_leaves(nodes, scenes, joined_nodes, manual_protected | marker_only_nodes)
         end
 
-        Prune.apply(doc)
+        Prune.apply(
+          doc,
+          preserve_materials: options.preserve_materials,
+          preserve_nodes: options.preserve_nodes + options.preserve_globs
+        )
 
         after_insp = DocumentMetrics.summarize(doc)
         bytes_after = GraphRefs.document_payload_bytes(doc)

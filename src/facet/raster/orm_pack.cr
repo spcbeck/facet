@@ -76,7 +76,7 @@ module Facet
     end
 
     module OrmPack
-      def self.pack(output_path : String, options : OrmPackOptions) : OrmPackReport
+      def self.pack_to_bytes(options : OrmPackOptions) : {Bytes, Int32, Int32, String}
         if options.ao_path.nil? && options.roughness_path.nil? && options.metallic_path.nil?
           raise ValidationError.new("At least one input map (--ao, --roughness, or --metallic) is required")
         end
@@ -84,7 +84,11 @@ module Facet
           raise ValidationError.new("Image quality must be between 1 and 100 (got #{options.quality})")
         end
 
-        target_fmt = resolve_target_format(output_path, options.format)
+        target_fmt = if f = options.format
+                       ImageFormat.parse(f, allow_ktx2: false)
+                     else
+                       ImageFormat::Png
+                     end
         target_mime = target_fmt.mime_type
 
         ao_img = options.ao_path.try { |path| load_raster(path) }
@@ -129,6 +133,24 @@ module Facet
 
         packed = NativeImage::DecodedRGBA.new(out_pix, target_w, target_h)
         encoded = encode_rgba(packed, target_fmt, options.quality, webp_lossless: options.webp_lossless?)
+        {encoded, target_w, target_h, target_mime}
+      end
+
+      def self.pack(output_path : String, options : OrmPackOptions) : OrmPackReport
+        target_fmt = resolve_target_format(output_path, options.format)
+        fmt_opts = OrmPackOptions.new(
+          ao_path: options.ao_path,
+          roughness_path: options.roughness_path,
+          metallic_path: options.metallic_path,
+          size: options.size,
+          default_ao: options.default_ao,
+          default_roughness: options.default_roughness,
+          default_metallic: options.default_metallic,
+          format: target_fmt.to_s.downcase,
+          quality: options.quality,
+          webp_lossless: options.webp_lossless?
+        )
+        encoded, target_w, target_h, target_mime = pack_to_bytes(fmt_opts)
 
         dir = File.dirname(output_path)
         Dir.mkdir_p(dir) unless dir == "." || Dir.exists?(dir)

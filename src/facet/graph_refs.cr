@@ -17,7 +17,11 @@ module Facet
         getter cameras : Set(Int32) = Set(Int32).new
       end
 
-      def self.analyze_reachability(root : Schema::Root) : Reachability
+      def self.analyze_reachability(
+        root : Schema::Root,
+        preserve_materials : Array(String) = [] of String,
+        preserve_nodes : Array(String) = [] of String,
+      ) : Reachability
         r = Reachability.new
         nodes = root.nodes || [] of Schema::Node
         meshes = root.meshes || [] of Schema::Mesh
@@ -39,6 +43,15 @@ module Facet
                      else
                        (0...nodes.size).to_a
                      end
+
+        p_nodes = preserve_nodes.reject(&.empty?)
+        unless p_nodes.empty?
+          nodes.each_with_index do |node, idx|
+            if name_matches_any?(node.name, p_nodes)
+              seed_nodes << idx
+            end
+          end
+        end
 
         queue = [] of Int32
         seed_nodes.each do |n_idx|
@@ -138,6 +151,15 @@ module Facet
             end
             collect_primitive_extension_materials(prim.extensions, r.materials, materials.size)
             collect_primitive_extension_buffer_views(prim.extensions, r.buffer_views)
+          end
+        end
+
+        p_mats = preserve_materials.reject(&.empty?)
+        unless p_mats.empty?
+          materials.each_with_index do |mat, mat_idx|
+            if name_matches_any?(mat.name, p_mats)
+              r.materials << mat_idx
+            end
           end
         end
 
@@ -600,6 +622,11 @@ module Facet
           total += buf.size.to_i64 if buf
         end
         total
+      end
+
+      private def self.name_matches_any?(name : String?, patterns : Array(String)) : Bool
+        return false if name.nil? || patterns.empty?
+        patterns.any? { |pat| name == pat || Glob.match?(pat, name) }
       end
 
       private def self.mark_tex(tex_idx : Int32?, max_count : Int32, out_set : Set(Int32)) : Nil

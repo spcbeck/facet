@@ -52,11 +52,12 @@ module Facet
       cmd.parser.on("--keep-nodes", "Keep newly empty source mesh nodes instead of removing them") { keep_nodes = true }
       cmd.parser.on("--keep-largest-name", "Name each merged node after the highest-triangle source node in its scene") { keep_largest_name = true }
       cmd.parser.on("--preserve-prefix PREFIX", "Protect node subtrees matching PREFIX from merging (repeatable)") { |v| preserve_prefixes << v }
-      cmd.parser.on("--preserve-node NAME", "Protect named node subtree from merging (repeatable)") { |v| preserve_nodes << v }
+      cmd.parser.on("--preserve-node GLOB", "Protect node subtrees whose name matches GLOB from merging (repeatable)") { |v| preserve_nodes << v }
       cmd.parser.on("--preserve-glob GLOB", "Protect node subtrees whose name matches GLOB from merging (repeatable)") { |v| preserve_globs << v }
       cmd.parser.on("--preserve-markers LIST", "Comma-separated/repeatable node prefixes kept intact as empties while static children merge") do |v|
         v.split(',').each { |item| s = item.strip; preserve_markers << s unless s.empty? }
       end
+      cmd.parser.on("--preserve-material GLOB", "Protect material name or glob from merging (repeatable)") { |v| preserve_materials << v unless v.empty? }
       cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs excluded from merging") do |v|
         v.split(',').each { |item| s = item.strip; preserve_materials << s unless s.empty? }
       end

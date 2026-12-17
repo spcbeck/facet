@@ -35,8 +35,16 @@ module Facet
     end
 
     private def self.run_dedup(args : Array(String), stdout : IO, stderr : IO) : Int32
-      cmd = CommandParser.new("dedup", "Usage: facet dedup <input> -o <output> [--json]")
+      preserve_materials = [] of String
+      preserve_nodes = [] of String
+
+      cmd = CommandParser.new("dedup", "Usage: facet dedup <input> -o <output> [options]")
       cmd.add_output
+      cmd.parser.on("--preserve-material GLOB", "Do not collapse or prune materials matching GLOB (repeatable)") { |v| preserve_materials << v unless v.empty? }
+      cmd.parser.on("--preserve-materials LIST", "Comma-separated/repeatable material names or globs to preserve") do |v|
+        v.split(',').each { |item| s = item.strip; preserve_materials << s unless s.empty? }
+      end
+      cmd.parser.on("--preserve-node GLOB", "Keep nodes matching GLOB and their materials unmerged/unpruned (repeatable)") { |v| preserve_nodes << v unless v.empty? }
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
         return code
@@ -49,7 +57,11 @@ module Facet
         return 2
       end
 
-      report = Facet.dedup(positional[0], dest)
+      opts = Transforms::DedupOptions.new(
+        preserve_materials: preserve_materials,
+        preserve_nodes: preserve_nodes
+      )
+      report = Facet.dedup(positional[0], dest, opts)
       if cmd.json_mode?
         stdout.puts report.to_json
       else
@@ -121,6 +133,13 @@ module Facet
       alpha_cutoff : Float64? = nil
       strip_default_extensions = false
       remove_extensions = [] of String
+      set_textures = [] of {String?, String, String}
+      bind_slots = [] of Transforms::SlotBindingSpec
+      bind_orms = [] of Transforms::OrmBindingSpec
+      orm_ao : String? = nil
+      orm_roughness : String? = nil
+      orm_metallic : String? = nil
+      orm_format = "png"
 
       cmd = CommandParser.new("mat", "Usage: facet mat <input> (--list | -o <output> | --in-place) [options]")
       cmd.add_output
@@ -165,6 +184,27 @@ module Facet
       end
       cmd.parser.on("--strip-default-extensions", "Strip default-valued KHR material extensions") { strip_default_extensions = true }
       cmd.parser.on("--remove-extension NAME", "Remove named material extension (repeatable)") { |v| remove_extensions << v }
+      cmd.parser.on("--set-texture SPEC", "Bind texture onto matched materials via SLOT=FILE or MAT_GLOB:SLOT=FILE (repeatable)") do |v|
+        set_textures << MaterialSlots.parse_set_texture_spec(v)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --set-texture specification '#{v}'")
+      end
+      cmd.parser.on("--bind-slot SPEC", "Bind texture onto MAT_GLOB:SLOT=FILE (repeatable)") do |v|
+        mat_glob, slot, file_path = MaterialSlots.parse_bind_slot_spec(v)
+        bind_slots << Transforms::SlotBindingSpec.new(mat_glob, slot, file_path)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --bind-slot specification '#{v}'")
+      end
+      cmd.parser.on("--bind-orm SPEC", "Pack AO/roughness/metallic inline and bind to MAT_GLOB (e.g. 'Car*:ao=ao.png,roughness=r.png,metallic=m.png')") do |v|
+        mat_glob, ao_p, rough_p, metal_p = MaterialSlots.parse_bind_orm_spec(v)
+        bind_orms << Transforms::OrmBindingSpec.new(mat_glob, ao_path: ao_p, roughness_path: rough_p, metallic_path: metal_p, format: orm_format)
+      rescue ex : ValidationError
+        cmd.fail(ex.message || "Invalid --bind-orm specification '#{v}'")
+      end
+      cmd.parser.on("--orm-ao PATH", "AO map to pack inline into ORM texture for --match materials") { |v| orm_ao = v }
+      cmd.parser.on("--orm-roughness PATH", "Roughness map to pack inline into ORM texture for --match materials") { |v| orm_roughness = v }
+      cmd.parser.on("--orm-metallic PATH", "Metallic map to pack inline into ORM texture for --match materials") { |v| orm_metallic = v }
+      cmd.parser.on("--orm-format FMT", "Image format for inline ORM packing: png, webp, jpeg (default: png)") { |v| orm_format = v }
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
         return code
@@ -177,10 +217,45 @@ module Facet
         return 2
       end
 
+      target_globs = match_globs.empty? ? ["*"] : match_globs
+      resolved_bind_slots = bind_slots.dup
+      set_textures.each do |(spec_glob, slot, file_path)|
+        if mg = spec_glob
+          resolved_bind_slots << Transforms::SlotBindingSpec.new(mg, slot, file_path)
+        else
+          target_globs.each do |glob_pat|
+            resolved_bind_slots << Transforms::SlotBindingSpec.new(glob_pat, slot, file_path)
+          end
+        end
+      end
+
+      resolved_bind_orms = bind_orms.map do |ob|
+        Transforms::OrmBindingSpec.new(
+          ob.material_glob,
+          ao_path: ob.ao_path,
+          roughness_path: ob.roughness_path,
+          metallic_path: ob.metallic_path,
+          format: orm_format,
+          quality: ob.quality,
+          image_name: ob.image_name
+        )
+      end
+      if !orm_ao.nil? || !orm_roughness.nil? || !orm_metallic.nil?
+        target_globs.each do |mg|
+          resolved_bind_orms << Transforms::OrmBindingSpec.new(
+            mg,
+            ao_path: orm_ao,
+            roughness_path: orm_roughness,
+            metallic_path: orm_metallic,
+            format: orm_format
+          )
+        end
+      end
+
       src = positional[0]
       out_file = list_only ? nil : (in_place ? src : dest)
       opts = Transforms::MatOptions.new(
-        match_globs: match_globs.empty? ? ["*"] : match_globs,
+        match_globs: target_globs,
         roughness: roughness,
         roughness_min: roughness_min,
         roughness_max: roughness_max,
@@ -192,6 +267,8 @@ module Facet
         alpha_cutoff: alpha_cutoff,
         strip_default_extensions: strip_default_extensions,
         remove_extensions: remove_extensions,
+        bind_slots: resolved_bind_slots,
+        bind_orms: resolved_bind_orms,
         list_only: list_only
       )
 
@@ -200,10 +277,15 @@ module Facet
         stdout.puts report.to_json
       else
         action = list_only ? "Listed" : "Updated"
-        stdout.puts "#{action} #{report.total_materials} material(s) in #{src} (matched=#{report.materials_matched}, modified=#{report.materials_modified}, exts_stripped=#{report.extensions_stripped})"
+        bound_note = report.textures_bound > 0 ? ", textures_bound=#{report.textures_bound}" : ""
+        stdout.puts "#{action} #{report.total_materials} material(s) in #{src} (matched=#{report.materials_matched}, modified=#{report.materials_modified}, exts_stripped=#{report.extensions_stripped}#{bound_note})"
         report.materials.each do |m|
           exts = m.extensions.empty? ? "-" : m.extensions.join(",")
           stdout.puts "  [#{m.index}] #{m.name || "<unnamed>"} rough=#{m.roughness_factor} metal=#{m.metallic_factor} ds=#{m.double_sided?} alpha=#{m.alpha_mode} exts=[#{exts}]"
+        end
+        report.bound_slots.each do |bs|
+          mat_lbl = bs.material_name || "mat_#{bs.material_index}"
+          stdout.puts "  Bound [#{mat_lbl}:#{bs.slot}] -> tex=#{bs.texture_index} img=#{bs.image_index} (#{bs.mime_type}, #{format_bytes(bs.byte_size)})"
         end
       end
       0

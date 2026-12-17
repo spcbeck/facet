@@ -170,10 +170,12 @@ module Facet
 
     private def self.run_montage(args : Array(String), stdout : IO, stderr : IO) : Int32
       cols = 2
+      auto_cols = false
       padding = 8
       bg_rgb = {24_u8, 28_u8, 34_u8}
       tile_width : Int32? = nil
       tile_height : Int32? = nil
+      fit = "stretch"
       title : String? = nil
       labels = [] of String
       label_from_glbs = [] of String
@@ -192,9 +194,18 @@ module Facet
 
       cmd = CommandParser.new("montage", "Usage: facet montage <image...> -o <output.png|webp|jpg> [options]")
       cmd.add_output("Output image path")
-      cmd.parser.on("--cols N", "Grid column count (default: 2)") do |v|
-        val = v.to_i32?
-        (val && val >= 1) ? (cols = val) : cmd.fail("Invalid --cols value: #{v}")
+      cmd.parser.on("--cols N", "Grid column count or 'auto' (default: 2)") do |v|
+        if v.strip.downcase == "auto"
+          auto_cols = true
+        else
+          val = v.to_i32?
+          if val && val >= 1
+            cols = val
+            auto_cols = false
+          else
+            cmd.fail("Invalid --cols value: #{v} (expected integer >= 1 or 'auto')")
+          end
+        end
       end
       cmd.parser.on("--padding PX", "Cell padding in pixels (default: 8)") do |v|
         val = v.to_i32?
@@ -206,6 +217,14 @@ module Facet
           tile_height = md[2].to_i32
         else
           cmd.fail("Invalid --tile-size value '#{v}' (expected WxH)")
+        end
+      end
+      cmd.parser.on("--fit MODE", "Aspect handling when resizing tiles: stretch, contain, or cover (default: stretch)") do |v|
+        mode = v.downcase
+        if {"stretch", "contain", "cover"}.includes?(mode)
+          fit = mode
+        else
+          cmd.fail("Invalid --fit value '#{v}' (expected stretch, contain, or cover)")
         end
       end
       cmd.parser.on("--bg R,G,B", "Background RGB color (default: 24,28,34)") do |v|
@@ -287,10 +306,12 @@ module Facet
       )
       opts = Transforms::MontageOptions.new(
         cols: cols,
+        auto_cols: auto_cols,
         padding: padding,
         bg_rgb: bg_rgb,
         tile_width: tile_width,
         tile_height: tile_height,
+        fit: fit,
         title: title,
         labels: labels,
         quality: quality,

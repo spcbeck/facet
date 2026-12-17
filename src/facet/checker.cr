@@ -37,6 +37,14 @@ module Facet
       getter max_splats : Int64?
       getter? forbid_uncompressed_splats : Bool
       getter? require_physics_collider : Bool
+      getter min_y : Float64?
+      getter max_y : Float64?
+      getter y_tol : Float64
+      getter center_x_tol : Float64?
+      getter center_z_tol : Float64?
+      getter require_material_prefixes : Hash(String, Int32)
+      getter? forbid_untextured_materials : Bool
+      getter allow_untextured_materials : Array(String)
 
       def initialize(
         @max_triangles : Int64? = nil,
@@ -71,6 +79,14 @@ module Facet
         @max_splats : Int64? = nil,
         @forbid_uncompressed_splats : Bool = false,
         @require_physics_collider : Bool = false,
+        @min_y : Float64? = nil,
+        @max_y : Float64? = nil,
+        @y_tol : Float64 = 0.02,
+        @center_x_tol : Float64? = nil,
+        @center_z_tol : Float64? = nil,
+        @require_material_prefixes : Hash(String, Int32) = Hash(String, Int32).new,
+        @forbid_untextured_materials : Bool = false,
+        @allow_untextured_materials : Array(String) = [] of String,
       )
       end
 
@@ -84,6 +100,9 @@ module Facet
           @check_textures, @check_normal_maps, @min_texture_std,
           @max_uv_overlap, @min_texel_density, @max_texel_density, @check_non_manifold,
           @include_metrics, @max_splats, @forbid_uncompressed_splats, @require_physics_collider,
+          @min_y, @max_y, @y_tol, @center_x_tol, @center_z_tol,
+          @require_material_prefixes.to_a.sort_by(&.[0]),
+          @forbid_untextured_materials, @allow_untextured_materials,
         }.to_s
       end
     end
@@ -312,7 +331,9 @@ module Facet
                     !config.max_file_size.nil? || config.require_pow2? ||
                     !config.target_length.nil? || config.check_animation_overlaps? ||
                     config.include_metrics? || !config.max_splats.nil? ||
-                    config.forbid_uncompressed_splats? || config.require_physics_collider?
+                    config.forbid_uncompressed_splats? || config.require_physics_collider? ||
+                    !config.min_y.nil? || !config.max_y.nil? ||
+                    !config.center_x_tol.nil? || !config.center_z_tol.nil?
       return unless need_report
       Inspector.inspect(doc)
     end

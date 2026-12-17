@@ -78,6 +78,14 @@ module Facet
       max_splats : Int64? = nil
       forbid_uncompressed_splats = false
       require_physics_collider = false
+      min_y : Float64? = nil
+      max_y : Float64? = nil
+      y_tol = 0.02
+      center_x_tol : Float64? = nil
+      center_z_tol : Float64? = nil
+      require_material_prefixes = Hash(String, Int32).new
+      forbid_untextured_materials = false
+      allow_untextured_materials = [] of String
       config_path : String? = nil
       cache_dir : String? = nil
       cli_set = Set(String).new
@@ -299,6 +307,80 @@ module Facet
         require_physics_collider = true
         cli_set << "require_physics_collider"
       end
+      cmd.parser.on("--min-y Y", "Assert world bounding-box min Y matches Y (within --y-tol)") do |v|
+        val = v.to_f64?
+        if val && val.finite?
+          min_y = val
+          cli_set << "min_y"
+        else
+          cmd.fail("Invalid --min-y value: #{v}")
+        end
+      end
+      cmd.parser.on("--max-y Y", "Assert world bounding-box max Y matches Y (within --y-tol)") do |v|
+        val = v.to_f64?
+        if val && val.finite?
+          max_y = val
+          cli_set << "max_y"
+        else
+          cmd.fail("Invalid --max-y value: #{v}")
+        end
+      end
+      cmd.parser.on("--y-tol M", "Tolerance in meters for --min-y and --max-y (default: 0.02)") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0 && val.finite?
+          y_tol = val
+          cli_set << "y_tol"
+        else
+          cmd.fail("Invalid --y-tol value: #{v}")
+        end
+      end
+      cmd.parser.on("--center-x-tol M", "Fail if world X pivot center |cx| exceeds M meters") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0 && val.finite?
+          center_x_tol = val
+          cli_set << "center_x_tol"
+        else
+          cmd.fail("Invalid --center-x-tol value: #{v}")
+        end
+      end
+      cmd.parser.on("--center-z-tol M", "Fail if world Z pivot center |cz| exceeds M meters") do |v|
+        val = v.to_f64?
+        if val && val >= 0.0 && val.finite?
+          center_z_tol = val
+          cli_set << "center_z_tol"
+        else
+          cmd.fail("Invalid --center-z-tol value: #{v}")
+        end
+      end
+      cmd.parser.on("--require-material-prefix SPEC", "Require material(s) starting with PREFIX or PREFIX=MIN (repeatable)") do |v|
+        if eq_idx = v.rindex('=')
+          pref = v[0...eq_idx]
+          min_val = v[(eq_idx + 1)..].to_i32?
+          if !pref.empty? && min_val && min_val >= 0
+            require_material_prefixes[pref] = min_val
+            cli_set << "require_material_prefixes"
+          else
+            cmd.fail("Invalid --require-material-prefix value '#{v}' (expected PREFIX or PREFIX=MIN)")
+          end
+        elsif !v.empty?
+          require_material_prefixes[v] = 1
+          cli_set << "require_material_prefixes"
+        else
+          cmd.fail("Invalid --require-material-prefix value '#{v}'")
+        end
+      end
+      cmd.parser.on("--forbid-untextured-materials", "Fail if any material (or default-material primitive) has no textures assigned") do
+        forbid_untextured_materials = true
+        cli_set << "forbid_untextured_materials"
+      end
+      cmd.parser.on("--allow-untextured-material GLOB", "Allow untextured material matching GLOB when --forbid-untextured-materials is set (repeatable)") do |v|
+        allow_untextured_materials << v unless v.empty?
+        cli_set << "allow_untextured_materials"
+      end
+      cmd.parser.on("--allow-untextured-materials LIST", "Comma-separated/repeatable untextured material globs to allow") do |v|
+        v.split(',').each { |item| s = item.strip; allow_untextured_materials << s unless s.empty? }
+        cli_set << "allow_untextured_materials"
+      end
       cmd.parser.on("--config PATH", "JSON budget manifest with per-glob rules") { |v| config_path = v }
       cmd.parser.on("--cache DIR", "Content-hash incremental cache directory") { |v| cache_dir = v }
       cmd.add_jobs("Parallel worker count for batch mode (default: CPU count)")
@@ -346,7 +428,15 @@ module Facet
         include_metrics: include_metrics,
         max_splats: max_splats,
         forbid_uncompressed_splats: forbid_uncompressed_splats,
-        require_physics_collider: require_physics_collider
+        require_physics_collider: require_physics_collider,
+        min_y: min_y,
+        max_y: max_y,
+        y_tol: y_tol,
+        center_x_tol: center_x_tol,
+        center_z_tol: center_z_tol,
+        require_material_prefixes: require_material_prefixes,
+        forbid_untextured_materials: forbid_untextured_materials,
+        allow_untextured_materials: allow_untextured_materials
       )
 
       budget_cfg = config_path.try { |path| BudgetConfig.load(path) }

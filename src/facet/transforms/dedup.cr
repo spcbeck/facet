@@ -3,6 +3,17 @@ require "json"
 
 module Facet
   module Transforms
+    struct DedupOptions
+      getter preserve_materials : Array(String)
+      getter preserve_nodes : Array(String)
+
+      def initialize(
+        @preserve_materials : Array(String) = [] of String,
+        @preserve_nodes : Array(String) = [] of String,
+      )
+      end
+    end
+
     struct DedupReport
       include JSON::Serializable
 
@@ -27,9 +38,11 @@ module Facet
     end
 
     module Dedup
-      def self.apply(doc : Document) : DedupReport
+      def self.apply(doc : Document, options : DedupOptions = DedupOptions.new) : DedupReport
         root = doc.root
         bytes_before = GraphRefs.document_payload_bytes(doc)
+
+        preserved_mats = collect_preserved_material_indices(root, options)
 
         img_map, images_removed = dedup_images(doc, root)
         smp_map, samplers_removed = dedup_samplers(root)
@@ -61,7 +74,7 @@ module Facet
           end
         end
 
-        mat_map, materials_removed = dedup_by_json(root.materials)
+        mat_map, materials_removed = dedup_materials(root.materials, preserved_mats)
         acc_map, accessors_removed = dedup_accessors(doc, root)
 
         # Remap mesh primitives -> materials & accessors
@@ -108,7 +121,11 @@ module Facet
         end
 
         # Prune orphaned entries and compact binary buffer gaps
-        Prune.apply(doc)
+        Prune.apply(
+          doc,
+          preserve_materials: options.preserve_materials,
+          preserve_nodes: options.preserve_nodes
+        )
         bytes_after = GraphRefs.document_payload_bytes(doc)
 
         DedupReport.new(
@@ -120,6 +137,84 @@ module Facet
           bytes_before: bytes_before,
           bytes_after: bytes_after
         )
+      end
+
+      private def self.collect_preserved_material_indices(root : Schema::Root, options : DedupOptions) : Set(Int32)
+        result = Set(Int32).new
+        materials = root.materials || [] of Schema::Material
+        p_mats = options.preserve_materials.reject(&.empty?)
+        p_nodes = options.preserve_nodes.reject(&.empty?)
+        return result if p_mats.empty? && p_nodes.empty?
+
+        unless p_mats.empty?
+          materials.each_with_index do |mat, idx|
+            if name = mat.name
+              result << idx if p_mats.any? { |pat| name == pat || Glob.match?(pat, name) }
+            end
+          end
+        end
+
+        unless p_nodes.empty?
+          nodes = root.nodes || [] of Schema::Node
+          meshes = root.meshes || [] of Schema::Mesh
+          protected_nodes = Set(Int32).new
+          queue = [] of Int32
+          nodes.each_with_index do |node, idx|
+            if name = node.name
+              if p_nodes.any? { |pat| name == pat || Glob.match?(pat, name) }
+                protected_nodes << idx
+                queue << idx
+              end
+            end
+          end
+          while !queue.empty?
+            n_idx = queue.pop
+            if children = nodes[n_idx].children
+              children.each do |c_idx|
+                if c_idx >= 0 && c_idx < nodes.size && !protected_nodes.includes?(c_idx)
+                  protected_nodes << c_idx
+                  queue << c_idx
+                end
+              end
+            end
+          end
+          protected_nodes.each do |pn_idx|
+            if m_idx = nodes[pn_idx].mesh
+              next if m_idx < 0 || m_idx >= meshes.size
+              meshes[m_idx].primitives.each do |prim|
+                if mat_idx = prim.material
+                  result << mat_idx if mat_idx >= 0 && mat_idx < materials.size
+                end
+              end
+            end
+          end
+        end
+
+        result
+      end
+
+      private def self.dedup_materials(items : Array(Schema::Material)?, preserved : Set(Int32)) : {Hash(Int32, Int32), Int32}
+        return dedup_by_json(items) if preserved.empty?
+        remap = Hash(Int32, Int32).new
+        return {remap, 0} unless items
+
+        seen = Hash(String, Int32).new
+        removed = 0
+        items.each_with_index do |item, idx|
+          if preserved.includes?(idx)
+            remap[idx] = idx
+            next
+          end
+          key = item.to_json
+          if first = seen[key]?
+            remap[idx] = first
+            removed += 1
+          else
+            seen[key] = idx
+            remap[idx] = idx
+          end
+        end
+        {remap, removed}
       end
 
       private def self.dedup_images(doc : Document, root : Schema::Root) : {Hash(Int32, Int32), Int32}

@@ -19,6 +19,8 @@ require "./facet/packer"
 require "./facet/lib_imgproc"
 require "./facet/lib_basisu"
 require "./facet/lib_meshopt"
+require "./facet/raster/orm_pack"
+require "./facet/transforms/material_bind"
 require "./facet/transforms/prune"
 require "./facet/transforms/mat"
 require "./facet/transforms/dedup"
@@ -46,7 +48,6 @@ require "./facet/raster/tex_ops"
 require "./facet/raster/tex"
 require "./facet/raster/img_diff"
 require "./facet/raster/montage"
-require "./facet/raster/orm_pack"
 require "./facet/checker"
 require "./facet/budget_config"
 require "./facet/pipeline_config"
@@ -152,9 +153,13 @@ module Facet
   end
 
   # Deduplicates identical images, samplers, textures, materials, and accessors.
-  def self.dedup(input_path : String, output_path : String) : Transforms::DedupReport
+  def self.dedup(
+    input_path : String,
+    output_path : String,
+    options : Transforms::DedupOptions = Transforms::DedupOptions.new,
+  ) : Transforms::DedupReport
     doc = Document.load(input_path, strict: true)
-    report = Transforms::Dedup.apply(doc)
+    report = Transforms::Dedup.apply(doc, options)
     Packer.save_document(doc, output_path)
     report
   end

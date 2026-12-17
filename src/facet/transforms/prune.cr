@@ -40,11 +40,16 @@ module Facet
     end
 
     module Prune
-      def self.apply(doc : Document, strip_default_extensions : Bool = false) : PruneReport
+      def self.apply(
+        doc : Document,
+        strip_default_extensions : Bool = false,
+        preserve_materials : Array(String) = [] of String,
+        preserve_nodes : Array(String) = [] of String,
+      ) : PruneReport
         root = doc.root
         bytes_before = GraphRefs.document_payload_bytes(doc)
 
-        r = GraphRefs.analyze_reachability(root)
+        r = GraphRefs.analyze_reachability(root, preserve_materials: preserve_materials, preserve_nodes: preserve_nodes)
 
         nodes_kept, node_map, nodes_removed = compact_array(root.nodes, r.nodes)
         meshes_kept, mesh_map, meshes_removed = compact_array(root.meshes, r.meshes)

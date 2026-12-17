@@ -11,6 +11,7 @@ module Facet
       getter? join : Bool
       getter? include_untextured : Bool
       getter preserve_materials : Array(String)
+      getter preserve_nodes : Array(String)
 
       def initialize(
         @max_size : Int32 = 4096,
@@ -21,6 +22,7 @@ module Facet
         @join : Bool = true,
         @include_untextured : Bool = true,
         @preserve_materials : Array(String) = [] of String,
+        @preserve_nodes : Array(String) = [] of String,
       )
       end
     end
@@ -204,27 +206,36 @@ module Facet
           )
         end
 
+        preserved_mesh_indices = collect_preserved_mesh_indices(root, options.preserve_nodes)
         prims_by_mat = Hash(Int32, Array(Schema::Primitive)).new { |h, k| h[k] = [] of Schema::Primitive }
-        meshes.each do |mesh|
+        preserved_mesh_mats = Set(Int32).new
+        meshes.each_with_index do |mesh, mesh_idx|
+          is_preserved_mesh = preserved_mesh_indices.includes?(mesh_idx)
           mesh.primitives.each do |prim|
             next unless prim.mode.nil? || prim.mode == 4
             if mi = prim.material
-              prims_by_mat[mi] << prim if mi >= 0 && mi < materials.size
+              if mi >= 0 && mi < materials.size
+                if is_preserved_mesh
+                  preserved_mesh_mats << mi
+                else
+                  prims_by_mat[mi] << prim
+                end
+              end
             end
           end
         end
 
         decoded_images = Hash(Int32, NativeImage::DecodedRGBA).new
         textures = root.textures || [] of Schema::Texture
-        preserve_set = options.preserve_materials.map(&.downcase).to_set
+        preserve_pats = options.preserve_materials.reject(&.empty?)
 
         tiles = [] of MaterialTile
-        skipped = 0
+        skipped = preserved_mesh_mats.count { |mi| !prims_by_mat.has_key?(mi) }
 
         prims_by_mat.keys.sort!.each do |mi|
           mat = materials[mi]
           prims = prims_by_mat[mi]
-          if eligible_for_atlas?(doc, mat, mi, prims, preserve_set, options.include_untextured?)
+          if eligible_for_atlas?(doc, mat, mi, prims, preserve_pats, options.include_untextured?)
             tiles << build_material_tile(doc, mat, mi, textures, decoded_images)
           else
             skipped += 1
@@ -373,7 +384,8 @@ module Facet
         atlas_wf = atlas_w.to_f64
         atlas_hf = atlas_h.to_f64
 
-        meshes.each do |mesh|
+        meshes.each_with_index do |mesh, mesh_idx|
+          next if preserved_mesh_indices.includes?(mesh_idx)
           mesh.primitives.each do |prim|
             next unless prim.mode.nil? || prim.mode == 4
             mi = prim.material
@@ -431,8 +443,20 @@ module Facet
         end
 
         doc.buffers = buffers
-        Prune.apply(doc)
-        Join.apply(doc) if options.join?
+        Prune.apply(
+          doc,
+          preserve_materials: options.preserve_materials,
+          preserve_nodes: options.preserve_nodes
+        )
+        if options.join?
+          Join.apply(
+            doc,
+            JoinOptions.new(
+              preserve_nodes: options.preserve_nodes,
+              preserve_materials: options.preserve_materials
+            )
+          )
+        end
 
         after_insp = DocumentMetrics.summarize(doc)
         bytes_after = GraphRefs.document_payload_bytes(doc)
@@ -459,20 +483,62 @@ module Facet
         end
       end
 
+      private def self.collect_preserved_mesh_indices(root : Schema::Root, preserve_nodes : Array(String)) : Set(Int32)
+        result = Set(Int32).new
+        pats = preserve_nodes.reject(&.empty?)
+        return result if pats.empty?
+
+        nodes = root.nodes || [] of Schema::Node
+        protected_nodes = Set(Int32).new
+        queue = [] of Int32
+
+        nodes.each_with_index do |node, idx|
+          if name = node.name
+            if pats.any? { |pat| name == pat || Glob.match?(pat, name) }
+              protected_nodes << idx
+              queue << idx
+            end
+          end
+        end
+
+        while !queue.empty?
+          n_idx = queue.pop
+          if children = nodes[n_idx].children
+            children.each do |c_idx|
+              if c_idx >= 0 && c_idx < nodes.size && !protected_nodes.includes?(c_idx)
+                protected_nodes << c_idx
+                queue << c_idx
+              end
+            end
+          end
+        end
+
+        protected_nodes.each do |pn_idx|
+          if m_idx = nodes[pn_idx].mesh
+            result << m_idx
+          end
+        end
+
+        result
+      end
+
       private def self.eligible_for_atlas?(
         doc : Document,
         mat : Schema::Material,
         mat_idx : Int32,
         prims : Array(Schema::Primitive),
-        preserve_set : Set(String),
+        preserve_pats : Array(String),
         include_untextured : Bool,
       ) : Bool
         return false if prims.empty?
-        if preserve_set.includes?(mat_idx.to_s)
+        mat_idx_str = mat_idx.to_s
+        if preserve_pats.any? { |pat| pat == mat_idx_str }
           return false
         end
         if name = mat.name
-          return false if preserve_set.includes?(name.downcase)
+          if preserve_pats.any? { |pat| name == pat || name.downcase == pat.downcase || Glob.match?(pat, name) }
+            return false
+          end
         end
 
         alpha = mat.alpha_mode || "OPAQUE"

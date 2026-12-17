@@ -149,6 +149,120 @@ module Facet
         end
       end
 
+      if expected_min_y = config.min_y
+        bmin = report.try(&.bounds_min)
+        if bmin && bmin.size >= 3
+          if (bmin[1] - expected_min_y).abs > config.y_tol
+            issues << Issue.new(
+              "error",
+              "ASSERT_MIN_Y",
+              "bounds",
+              "Model min Y #{bmin[1].round(4)}m differs from expected #{expected_min_y}m (+-#{config.y_tol}m)"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_MIN_Y", "bounds", "Cannot verify min Y: model has empty bounds")
+        end
+      end
+
+      if expected_max_y = config.max_y
+        bmax = report.try(&.bounds_max)
+        if bmax && bmax.size >= 3
+          if (bmax[1] - expected_max_y).abs > config.y_tol
+            issues << Issue.new(
+              "error",
+              "ASSERT_MAX_Y",
+              "bounds",
+              "Model max Y #{bmax[1].round(4)}m differs from expected #{expected_max_y}m (+-#{config.y_tol}m)"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_MAX_Y", "bounds", "Cannot verify max Y: model has empty bounds")
+        end
+      end
+
+      if tol_x = config.center_x_tol
+        bmin = report.try(&.bounds_min)
+        bmax = report.try(&.bounds_max)
+        if bmin && bmax && bmin.size >= 3 && bmax.size >= 3
+          cx = (bmin[0] + bmax[0]) * 0.5
+          if cx.abs > tol_x
+            issues << Issue.new(
+              "error",
+              "ASSERT_CENTER_X",
+              "bounds",
+              "Model X center #{cx.round(4)}m exceeds tolerance +-#{tol_x}m"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_CENTER_X", "bounds", "Cannot verify X center: model has empty bounds")
+        end
+      end
+
+      if tol_z = config.center_z_tol
+        bmin = report.try(&.bounds_min)
+        bmax = report.try(&.bounds_max)
+        if bmin && bmax && bmin.size >= 3 && bmax.size >= 3
+          cz = (bmin[2] + bmax[2]) * 0.5
+          if cz.abs > tol_z
+            issues << Issue.new(
+              "error",
+              "ASSERT_CENTER_Z",
+              "bounds",
+              "Model Z center #{cz.round(4)}m exceeds tolerance +-#{tol_z}m"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_CENTER_Z", "bounds", "Cannot verify Z center: model has empty bounds")
+        end
+      end
+
+      unless config.require_material_prefixes.empty?
+        mat_names = (root.materials || [] of Schema::Material).compact_map(&.name)
+        config.require_material_prefixes.each do |pref, min_cnt|
+          next if pref.empty?
+          cnt = mat_names.count(&.starts_with?(pref))
+          if cnt < min_cnt
+            issues << Issue.new(
+              "error",
+              "ASSERT_REQUIRE_MATERIAL_PREFIX",
+              "materials",
+              "Required at least #{min_cnt} material(s) with prefix '#{pref}', found #{cnt}"
+            )
+          end
+        end
+      end
+
+      if config.forbid_untextured_materials?
+        allow_globs = config.allow_untextured_materials.reject(&.empty?)
+        (root.materials || [] of Schema::Material).each_with_index do |mat, m_idx|
+          next if material_uses_textures?(mat)
+          next if allow_globs.any? { |g| MaterialSlots.material_matches?(mat.name, g) || mat.name == g }
+          mat_label = mat.name || "material_#{m_idx}"
+          issues << Issue.new(
+            "error",
+            "ASSERT_FORBID_UNTEXTURED_MATERIAL",
+            "materials[#{m_idx}]",
+            "Material '#{mat_label}' has no texture maps assigned"
+          )
+        end
+
+        unless allow_globs.includes?("*")
+          (root.meshes || [] of Schema::Mesh).each_with_index do |mesh, mesh_idx|
+            mesh.primitives.each_with_index do |prim, p_idx|
+              if prim.material.nil?
+                issues << Issue.new(
+                  "error",
+                  "ASSERT_FORBID_UNTEXTURED_MATERIAL",
+                  "meshes[#{mesh_idx}].primitives[#{p_idx}]",
+                  "Primitive has no material assigned (uses untextured default material)"
+                )
+              end
+            end
+          end
+        end
+      end
+
       if config.check_animation_overlaps? && report
         report.animation_overlaps.each do |overlap|
           issues << Issue.new(

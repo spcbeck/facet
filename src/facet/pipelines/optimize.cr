@@ -311,11 +311,11 @@ module Facet
             lock_border: options.lod_lock_border?,
             weld: !options.weld?,
             join: options.lod_join?,
-            preserve_prefixes: options.lod_preserve_prefixes,
+            preserve_prefixes: options.lod_preserve_prefixes.empty? ? options.join_preserve_prefixes : options.lod_preserve_prefixes,
             preserve_nodes: options.join_preserve_nodes,
-            preserve_globs: options.lod_preserve_globs,
-            preserve_markers: options.lod_preserve_markers,
-            preserve_materials: options.lod_preserve_materials,
+            preserve_globs: options.lod_preserve_globs.empty? ? options.join_preserve_globs : options.lod_preserve_globs,
+            preserve_markers: options.lod_preserve_markers.empty? ? options.join_preserve_markers : options.lod_preserve_markers,
+            preserve_materials: options.lod_preserve_materials.empty? ? options.join_preserve_materials : options.lod_preserve_materials,
             merge_identical_anims: options.lod_merge_identical_anims?,
             texture_format: options.resize_format,
             texture_quality: options.resize_quality,
@@ -417,7 +417,14 @@ module Facet
         anim_rep : AnimReport? = nil
 
         if options.dedup?
-          dedup_rep = Dedup.apply(doc)
+          all_preserve_nodes = options.join_preserve_nodes + options.join_preserve_globs
+          dedup_rep = Dedup.apply(
+            doc,
+            DedupOptions.new(
+              preserve_materials: options.join_preserve_materials,
+              preserve_nodes: all_preserve_nodes
+            )
+          )
         end
 
         if options.join?
@@ -533,7 +540,12 @@ module Facet
         end
 
         if options.prune?
-          prune_rep = Prune.apply(doc, strip_default_extensions: options.strip_default_extensions?)
+          prune_rep = Prune.apply(
+            doc,
+            strip_default_extensions: options.strip_default_extensions?,
+            preserve_materials: options.join_preserve_materials,
+            preserve_nodes: options.join_preserve_nodes + options.join_preserve_globs
+          )
         elsif options.strip_default_extensions?
           ext_count = Prune.strip_default_extensions!(doc)
           prune_rep = PruneReport.new(

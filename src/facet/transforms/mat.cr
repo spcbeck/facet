@@ -15,6 +15,8 @@ module Facet
       getter alpha_cutoff : Float64?
       getter? strip_default_extensions : Bool
       getter remove_extensions : Array(String)
+      getter bind_slots : Array(SlotBindingSpec)
+      getter bind_orms : Array(OrmBindingSpec)
       getter? list_only : Bool
 
       def initialize(
@@ -30,6 +32,8 @@ module Facet
         @alpha_cutoff : Float64? = nil,
         @strip_default_extensions : Bool = false,
         @remove_extensions : Array(String) = [] of String,
+        @bind_slots : Array(SlotBindingSpec) = [] of SlotBindingSpec,
+        @bind_orms : Array(OrmBindingSpec) = [] of OrmBindingSpec,
         @list_only : Bool = false,
       )
       end
@@ -69,6 +73,8 @@ module Facet
       getter materials_matched : Int32
       getter materials_modified : Int32
       getter extensions_stripped : Int32
+      getter textures_bound : Int32 = 0
+      getter bound_slots : Array(BoundSlotInfo) = [] of BoundSlotInfo
       getter materials : Array(MatEntry)
 
       def initialize(
@@ -77,6 +83,8 @@ module Facet
         @materials_modified : Int32,
         @extensions_stripped : Int32,
         @materials : Array(MatEntry),
+        @textures_bound : Int32 = 0,
+        @bound_slots : Array(BoundSlotInfo) = [] of BoundSlotInfo,
       )
       end
     end
@@ -94,7 +102,14 @@ module Facet
         matched = 0
         modified_indices = Set(Int32).new
         extensions_removed = 0
+        bound_slots = [] of BoundSlotInfo
         entries = [] of MatEntry
+
+        if !options.list_only? && (!options.bind_slots.empty? || !options.bind_orms.empty?)
+          bound_slots = MaterialBind.bind_slots!(doc, options.bind_slots, options.bind_orms)
+          bound_slots.each { |bs| modified_indices << bs.material_index }
+          GraphRefs.compact_buffers(doc)
+        end
 
         mats.each_with_index do |mat, idx|
           mat_name = mat.name || ""
@@ -228,7 +243,9 @@ module Facet
           materials_matched: matched,
           materials_modified: modified_indices.size,
           extensions_stripped: extensions_removed,
-          materials: entries
+          materials: entries,
+          textures_bound: bound_slots.size,
+          bound_slots: bound_slots
         )
       end
 

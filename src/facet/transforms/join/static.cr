@@ -33,7 +33,7 @@ module Facet
           end
         end
 
-        preserve_node_set = options.preserve_nodes.to_set
+        preserve_node_pats = options.preserve_nodes.reject(&.empty?)
         preserve_prefixes = options.preserve_prefixes.reject(&.empty?)
         preserve_globs = options.preserve_globs.reject(&.empty?)
         preserve_markers = options.preserve_markers.reject(&.empty?)
@@ -44,7 +44,7 @@ module Facet
             manual_prot << idx
           end
           if name = node.name
-            if preserve_node_set.includes?(name) ||
+            if preserve_node_pats.any? { |pat| name == pat || Glob.match?(pat, name) } ||
                preserve_prefixes.any? { |prefix| name.starts_with?(prefix) } ||
                preserve_globs.any? { |pat| Glob.match?(pat, name) }
               mark_subtree(nodes, idx, prot)
