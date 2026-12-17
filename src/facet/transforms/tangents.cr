@@ -67,9 +67,20 @@ module Facet
 
             next if prim.attributes.has_key?("TANGENT") && !options.overwrite?
 
+            normal_tex_coord = 0
+            if (mat_idx = prim.material) && mat_idx >= 0 && mat_idx < materials.size
+              if nt = materials[mat_idx].normal_texture
+                if tt_tc = nt.extensions.try(&.[Schema::Extensions::KHR_TEXTURE_TRANSFORM]?.try(&.as_h?.try(&.["texCoord"]?.try(&.as_i?))))
+                  normal_tex_coord = tt_tc if tt_tc >= 0
+                elsif tc = nt.tex_coord
+                  normal_tex_coord = tc if tc >= 0
+                end
+              end
+            end
+
             pos_idx = prim.attributes["POSITION"]?
             norm_idx = prim.attributes["NORMAL"]?
-            uv_idx = prim.attributes["TEXCOORD_0"]?
+            uv_idx = prim.attributes["TEXCOORD_#{normal_tex_coord}"]?
             next unless pos_idx && norm_idx && uv_idx
 
             pos_view = doc.accessor_view(pos_idx)

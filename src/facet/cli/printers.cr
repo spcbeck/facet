@@ -71,7 +71,7 @@ module Facet
       io.puts ""
       io.puts "Scene Summary"
       io.puts "  Scenes: #{r.scenes}  Nodes: #{r.nodes}  Meshes: #{r.meshes}  Primitives: #{r.primitives}  Draw calls: #{r.draw_calls}"
-      io.puts "  Triangles: #{r.triangles}  Vertices: #{r.vertices}"
+      io.puts "  Triangles: #{r.triangles}  Vertices: #{r.vertices}  UV channels: #{r.uv_channels}"
       io.puts "  Materials: #{r.materials}  Textures: #{r.textures}  Images: #{r.images}  Animations: #{r.animations}  Skins: #{r.skins}  Cameras: #{r.cameras}"
 
       if (bmin = r.bounds_min) && (bmax = r.bounds_max) && (dims = r.dimensions)
@@ -87,7 +87,7 @@ module Facet
         io.puts "Meshes"
         r.mesh_summaries.each do |mesh|
           label = mesh.name || "mesh_#{mesh.index}"
-          io.puts "  [#{mesh.index}] #{label.ljust(24)} prims=#{mesh.primitives}  tris=#{mesh.triangles}  verts=#{mesh.vertices}"
+          io.puts "  [#{mesh.index}] #{label.ljust(24)} prims=#{mesh.primitives}  tris=#{mesh.triangles}  verts=#{mesh.vertices}  uvs=#{mesh.uv_channels}"
         end
       end
 

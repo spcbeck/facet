@@ -261,15 +261,55 @@ module Facet
             end
           end
 
-          if !prim.attributes.has_key?("TANGENT")
-            if mat_idx = prim.material
-              if mat_idx >= 0 && mat_idx < materials.size && material_has_normal_map?(materials[mat_idx])
+          if mat_idx = prim.material
+            if mat_idx >= 0 && mat_idx < materials.size
+              mat = materials[mat_idx]
+              if !prim.attributes.has_key?("TANGENT") && material_has_normal_map?(mat)
                 issues << Issue.new("warning", "MESH_PRIMITIVE_GENERATED_TANGENT_SPACE", "#{base}.material", "Material requires a tangent space but primitive has no TANGENT attribute")
               end
+              validate_primitive_material_tex_coords(prim, mat, base, issues)
             end
           end
         end
       end
+    end
+
+    private def self.validate_primitive_material_tex_coords(
+      prim : Schema::Primitive,
+      mat : Schema::Material,
+      base : String,
+      issues : Array(Issue),
+    ) : Nil
+      check_ref = ->(tex_info : Schema::TextureRef?, slot : String) do
+        return unless tex_info
+        tc = case tex_info
+             when Schema::TextureInfo          then tex_info.tex_coord
+             when Schema::NormalTextureInfo    then tex_info.tex_coord
+             when Schema::OcclusionTextureInfo then tex_info.tex_coord
+             end
+        if tt_tc = tex_info.extensions.try(&.[Schema::Extensions::KHR_TEXTURE_TRANSFORM]?.try(&.as_h?.try(&.["texCoord"]?.try(&.as_i?))))
+          tc = tt_tc
+        end
+        if tc && tc > 0
+          attr = "TEXCOORD_#{tc}"
+          unless prim.attributes.has_key?(attr)
+            issues << Issue.new(
+              "error",
+              "MESH_PRIMITIVE_TOO_FEW_TEXCOORDS",
+              "#{base}.attributes",
+              "Material #{slot} references texCoord #{tc}, but primitive is missing #{attr}"
+            )
+          end
+        end
+      end
+
+      if pbr = mat.pbr_metallic_roughness
+        check_ref.call(pbr.base_color_texture, "pbrMetallicRoughness.baseColorTexture")
+        check_ref.call(pbr.metallic_roughness_texture, "pbrMetallicRoughness.metallicRoughnessTexture")
+      end
+      check_ref.call(mat.normal_texture, "normalTexture")
+      check_ref.call(mat.occlusion_texture, "occlusionTexture")
+      check_ref.call(mat.emissive_texture, "emissiveTexture")
     end
 
     private def self.check_unit_factor_array(arr : Array(Float64)?, expected_len : Int32, path : String, label : String, issues : Array(Issue)) : Nil

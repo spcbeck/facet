@@ -238,34 +238,76 @@ module Facet
         case slot
         when "basecolor"
           pbr = mat.pbr_metallic_roughness ||= Schema::PBRMetallicRoughness.new
-          if pbr.base_color_texture.nil?
+          old = pbr.base_color_texture
+          if old.nil?
             pbr.base_color_factor = [1.0, 1.0, 1.0, 1.0]
           end
-          pbr.base_color_texture = Schema::TextureInfo.new(index: tex_idx)
+          pbr.base_color_texture = Schema::TextureInfo.new(
+            index: tex_idx,
+            tex_coord: old.try(&.tex_coord),
+            extensions: old.try(&.extensions),
+            extras: old.try(&.extras)
+          )
         when "normal"
-          old_scale = mat.normal_texture.try(&.scale)
-          mat.normal_texture = Schema::NormalTextureInfo.new(index: tex_idx, scale: old_scale)
+          old = mat.normal_texture
+          mat.normal_texture = Schema::NormalTextureInfo.new(
+            index: tex_idx,
+            tex_coord: old.try(&.tex_coord),
+            scale: old.try(&.scale),
+            extensions: old.try(&.extensions),
+            extras: old.try(&.extras)
+          )
         when "metallic_roughness"
           pbr = mat.pbr_metallic_roughness ||= Schema::PBRMetallicRoughness.new
-          if pbr.metallic_roughness_texture.nil?
+          old = pbr.metallic_roughness_texture
+          if old.nil?
             pbr.roughness_factor = 1.0
             pbr.metallic_factor = 1.0
           end
-          pbr.metallic_roughness_texture = Schema::TextureInfo.new(index: tex_idx)
+          pbr.metallic_roughness_texture = Schema::TextureInfo.new(
+            index: tex_idx,
+            tex_coord: old.try(&.tex_coord),
+            extensions: old.try(&.extensions),
+            extras: old.try(&.extras)
+          )
         when "occlusion"
-          old_strength = mat.occlusion_texture.try(&.strength)
-          mat.occlusion_texture = Schema::OcclusionTextureInfo.new(index: tex_idx, strength: old_strength)
+          old = mat.occlusion_texture
+          mat.occlusion_texture = Schema::OcclusionTextureInfo.new(
+            index: tex_idx,
+            tex_coord: old.try(&.tex_coord),
+            strength: old.try(&.strength),
+            extensions: old.try(&.extensions),
+            extras: old.try(&.extras)
+          )
         when "orm"
           pbr = mat.pbr_metallic_roughness ||= Schema::PBRMetallicRoughness.new
-          if pbr.metallic_roughness_texture.nil?
+          old_mr = pbr.metallic_roughness_texture
+          if old_mr.nil?
             pbr.roughness_factor = 1.0
             pbr.metallic_factor = 1.0
           end
-          pbr.metallic_roughness_texture = Schema::TextureInfo.new(index: tex_idx)
-          old_strength = mat.occlusion_texture.try(&.strength)
-          mat.occlusion_texture = Schema::OcclusionTextureInfo.new(index: tex_idx, strength: old_strength)
+          pbr.metallic_roughness_texture = Schema::TextureInfo.new(
+            index: tex_idx,
+            tex_coord: old_mr.try(&.tex_coord),
+            extensions: old_mr.try(&.extensions),
+            extras: old_mr.try(&.extras)
+          )
+          old_occ = mat.occlusion_texture
+          mat.occlusion_texture = Schema::OcclusionTextureInfo.new(
+            index: tex_idx,
+            tex_coord: old_occ.try(&.tex_coord),
+            strength: old_occ.try(&.strength),
+            extensions: old_occ.try(&.extensions),
+            extras: old_occ.try(&.extras)
+          )
         when "emissive"
-          mat.emissive_texture = Schema::TextureInfo.new(index: tex_idx)
+          old = mat.emissive_texture
+          mat.emissive_texture = Schema::TextureInfo.new(
+            index: tex_idx,
+            tex_coord: old.try(&.tex_coord),
+            extensions: old.try(&.extensions),
+            extras: old.try(&.extras)
+          )
           ef = mat.emissive_factor
           if ef.nil? || ef.all? { |v| v <= 1e-6 }
             mat.emissive_factor = [1.0, 1.0, 1.0]

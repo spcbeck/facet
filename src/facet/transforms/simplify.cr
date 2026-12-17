@@ -364,20 +364,30 @@ module Facet
         prim : Schema::Primitive,
         vcount : Int32,
       ) : {Slice(Float32), Slice(Float32), Int32}?
+        # meshoptimizer kMaxAttributes = 32 floats per vertex
+        max_attr_floats = 32
         sources = [] of {AccessorView, Int32, Float32}
+        total_comps = 0
 
         if n_idx = prim.attributes["NORMAL"]?
           if n_idx >= 0 && n_idx < accessors.size && accessors[n_idx].type == "VEC3"
             if nv = doc.accessor_view(n_idx)
               sources << {nv, 3, 0.5_f32}
+              total_comps += 3
             end
           end
         end
 
-        if uv_idx = prim.attributes["TEXCOORD_0"]?
+        texcoord_keys = prim.attributes.keys
+          .select(&.starts_with?("TEXCOORD_"))
+          .sort_by! { |k| k[9..].to_i? || Int32::MAX }
+        texcoord_keys.each do |uv_key|
+          break if total_comps + 2 > max_attr_floats
+          uv_idx = prim.attributes[uv_key]
           if uv_idx >= 0 && uv_idx < accessors.size && accessors[uv_idx].type == "VEC2"
             if uvv = doc.accessor_view(uv_idx)
               sources << {uvv, 2, 0.5_f32}
+              total_comps += 2
             end
           end
         end
@@ -386,8 +396,12 @@ module Facet
           if col_idx >= 0 && col_idx < accessors.size
             ctype = accessors[col_idx].type
             if ctype == "VEC3" || ctype == "VEC4"
-              if cv = doc.accessor_view(col_idx)
-                sources << {cv, ctype == "VEC4" ? 4 : 3, 0.25_f32}
+              col_comps = ctype == "VEC4" ? 4 : 3
+              if total_comps + col_comps <= max_attr_floats
+                if cv = doc.accessor_view(col_idx)
+                  sources << {cv, col_comps, 0.25_f32}
+                  total_comps += col_comps
+                end
               end
             end
           end

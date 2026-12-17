@@ -11,6 +11,7 @@ module Facet
       getter primitives : Int32
       getter triangles : Int64
       getter vertices : Int64
+      getter uv_channels : Int32 = 0
 
       def initialize(
         @index : Int32,
@@ -18,6 +19,7 @@ module Facet
         @primitives : Int32,
         @triangles : Int64,
         @vertices : Int64,
+        @uv_channels : Int32 = 0,
       )
       end
     end
@@ -126,6 +128,7 @@ module Facet
       getter draw_calls : Int32
       getter triangles : Int64
       getter vertices : Int64
+      getter uv_channels : Int32 = 0
       getter materials : Int32
       getter textures : Int32
       getter images : Int32
@@ -189,6 +192,7 @@ module Facet
         @physics_rigid_bodies : Int32 = 0,
         @physics_colliders : Int32 = 0,
         @implicit_shapes : Int32 = 0,
+        @uv_channels : Int32 = 0,
       )
       end
     end
@@ -201,24 +205,29 @@ module Facet
       total_primitives = 0
       total_triangles = 0_i64
       total_vertices = 0_i64
+      max_uv_channels = 0
 
       (root.meshes || [] of Schema::Mesh).each_with_index do |mesh, idx|
         m_prims = mesh.primitives.size
         m_tris = 0_i64
         m_verts = 0_i64
+        m_uvs = 0
         m_aabb = Math::AABB.empty
 
         mesh.primitives.each do |prim|
           m_tris += DocumentMetrics.primitive_triangles(doc, prim)
           m_verts += DocumentMetrics.primitive_vertices(doc, prim)
+          p_uvs = primitive_uv_channels(prim)
+          m_uvs = p_uvs if p_uvs > m_uvs
           m_aabb = m_aabb.expand(DocumentMetrics.primitive_aabb(doc, prim))
         end
 
         total_primitives += m_prims
         total_triangles += m_tris
         total_vertices += m_verts
+        max_uv_channels = m_uvs if m_uvs > max_uv_channels
         mesh_aabbs << m_aabb
-        mesh_summaries << MeshSummary.new(idx, mesh.name, m_prims, m_tris, m_verts)
+        mesh_summaries << MeshSummary.new(idx, mesh.name, m_prims, m_tris, m_verts, m_uvs)
       end
 
       instanced_draw_calls, world_aabb = DocumentMetrics.compute_scene_metrics(root, mesh_aabbs)
@@ -333,7 +342,8 @@ module Facet
         compressed_splat_primitives: compressed_splat_prims,
         physics_rigid_bodies: rb_nodes,
         physics_colliders: phys_colliders,
-        implicit_shapes: implicit_shapes
+        implicit_shapes: implicit_shapes,
+        uv_channels: max_uv_channels
       )
     end
 
@@ -411,24 +421,29 @@ module Facet
         total_primitives = 0
         total_triangles = 0_i64
         total_vertices = 0_i64
+        max_uv_channels = 0
 
         (r.meshes || [] of Schema::Mesh).each_with_index do |mesh, idx|
           m_prims = mesh.primitives.size
           m_tris = 0_i64
           m_verts = 0_i64
+          m_uvs = 0
           m_aabb = Math::AABB.empty
 
           mesh.primitives.each do |prim|
             m_tris += DocumentMetrics.primitive_triangles_root(r, prim)
             m_verts += DocumentMetrics.primitive_vertices_root(r, prim)
+            p_uvs = primitive_uv_channels(prim)
+            m_uvs = p_uvs if p_uvs > m_uvs
             m_aabb = m_aabb.expand(DocumentMetrics.primitive_aabb_minmax_only(r, prim))
           end
 
           total_primitives += m_prims
           total_triangles += m_tris
           total_vertices += m_verts
+          max_uv_channels = m_uvs if m_uvs > max_uv_channels
           mesh_aabbs << m_aabb
-          mesh_summaries << MeshSummary.new(idx, mesh.name, m_prims, m_tris, m_verts)
+          mesh_summaries << MeshSummary.new(idx, mesh.name, m_prims, m_tris, m_verts, m_uvs)
         end
 
         instanced_draw_calls, world_aabb = DocumentMetrics.compute_scene_metrics(r, mesh_aabbs)
@@ -489,9 +504,18 @@ module Facet
             image_bytes: 0_i64,
             geometry_bytes: 0_i64,
             total_estimated_vram_bytes: 0_i64
-          )
+          ),
+          uv_channels: max_uv_channels
         )
       end
+    end
+
+    private def self.primitive_uv_channels(prim : Schema::Primitive) : Int32
+      count = 0
+      prim.attributes.each_key do |attr|
+        count += 1 if attr.starts_with?("TEXCOORD_")
+      end
+      count
     end
 
     private def self.image_storage(img : Schema::Image) : String
