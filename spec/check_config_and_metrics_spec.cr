@@ -38,7 +38,8 @@ describe "Declarative check --config assertions and --include-metrics" do
       rc_pass.should eq(0)
       res_pass = JSON.parse(stdout.to_s)
       res_pass["passed"].as_bool.should be_true
-      res_pass["metrics"]?.should be_nil
+      res_pass["total_files"].as_i.should eq(1)
+      res_pass["results"][0]["metrics"]?.should be_nil
 
       # Failing config triggering require_node_prefixes, forbid_node_prefixes, min_uv_utilization, min_texel_density
       fail_cfg = File.join(dir, "fail_budgets.json")
@@ -62,7 +63,7 @@ describe "Declarative check --config assertions and --include-metrics" do
       stdout.clear
       rc_fail = Facet::CLI.run(["check", ship_glb, "--config", fail_cfg, "--json"], stdout, stderr)
       rc_fail.should eq(1)
-      res_fail = Facet::Checker::CheckResult.from_json(stdout.to_s)
+      res_fail = Facet::Batch::BatchCheckResult.from_json(stdout.to_s).results[0]
       res_fail.passed?.should be_false
       codes = res_fail.issues.map(&.code)
       codes.should contain("ASSERT_REQUIRE_NODE_PREFIX")
@@ -85,7 +86,8 @@ describe "Declarative check --config assertions and --include-metrics" do
       rc.should eq(0)
       parsed = JSON.parse(stdout.to_s)
       parsed["passed"].as_bool.should be_true
-      m = parsed["metrics"]
+      parsed["total_files"].as_i.should eq(1)
+      m = parsed["results"][0]["metrics"]
       m["triangles"].as_i64.should eq(1_i64)
       m["draw_calls"].as_i.should eq(1)
       m["extents"].as_a[0].as_f.should be_close(2.0, 1e-4)
@@ -99,7 +101,7 @@ describe "Declarative check --config assertions and --include-metrics" do
       stdout.clear
       rc2 = Facet::CLI.run(["check", glb_path, "--include-metrics", "--cache", cache_dir, "--json"], stdout, stderr)
       rc2.should eq(0)
-      JSON.parse(stdout.to_s)["metrics"]["triangles"].as_i64.should eq(1_i64)
+      JSON.parse(stdout.to_s)["results"][0]["metrics"]["triangles"].as_i64.should eq(1_i64)
     end
   end
 end

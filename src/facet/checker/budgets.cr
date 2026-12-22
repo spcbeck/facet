@@ -181,6 +181,77 @@ module Facet
         end
       end
 
+      if (lo = config.min_y_min) && (hi = config.min_y_max) && lo > hi
+        raise ValidationError.new("Invalid Y-bound range: --min-y-min (#{lo}) cannot exceed --min-y-max (#{hi})")
+      end
+      if (lo = config.max_y_min) && (hi = config.max_y_max) && lo > hi
+        raise ValidationError.new("Invalid Y-bound range: --max-y-min (#{lo}) cannot exceed --max-y-max (#{hi})")
+      end
+
+      if min_y_min = config.min_y_min
+        bmin = report.try(&.bounds_min)
+        if bmin && bmin.size >= 3
+          if bmin[1] < min_y_min
+            issues << Issue.new(
+              "error",
+              "ASSERT_MIN_Y_MIN",
+              "bounds",
+              "Model min Y #{bmin[1].round(4)}m is below minimum #{min_y_min}m"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_MIN_Y_MIN", "bounds", "Cannot verify min Y minimum: model has empty bounds")
+        end
+      end
+
+      if min_y_max = config.min_y_max
+        bmin = report.try(&.bounds_min)
+        if bmin && bmin.size >= 3
+          if bmin[1] > min_y_max
+            issues << Issue.new(
+              "error",
+              "ASSERT_MIN_Y_MAX",
+              "bounds",
+              "Model min Y #{bmin[1].round(4)}m exceeds maximum #{min_y_max}m"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_MIN_Y_MAX", "bounds", "Cannot verify min Y maximum: model has empty bounds")
+        end
+      end
+
+      if max_y_min = config.max_y_min
+        bmax = report.try(&.bounds_max)
+        if bmax && bmax.size >= 3
+          if bmax[1] < max_y_min
+            issues << Issue.new(
+              "error",
+              "ASSERT_MAX_Y_MIN",
+              "bounds",
+              "Model max Y #{bmax[1].round(4)}m is below minimum #{max_y_min}m"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_MAX_Y_MIN", "bounds", "Cannot verify max Y minimum: model has empty bounds")
+        end
+      end
+
+      if max_y_max = config.max_y_max
+        bmax = report.try(&.bounds_max)
+        if bmax && bmax.size >= 3
+          if bmax[1] > max_y_max
+            issues << Issue.new(
+              "error",
+              "ASSERT_MAX_Y_MAX",
+              "bounds",
+              "Model max Y #{bmax[1].round(4)}m exceeds maximum #{max_y_max}m"
+            )
+          end
+        else
+          issues << Issue.new("error", "ASSERT_MAX_Y_MAX", "bounds", "Cannot verify max Y maximum: model has empty bounds")
+        end
+      end
+
       if tol_x = config.center_x_tol
         bmin = report.try(&.bounds_min)
         bmax = report.try(&.bounds_max)
@@ -229,6 +300,63 @@ module Facet
               "materials",
               "Required at least #{min_cnt} material(s) with prefix '#{pref}', found #{cnt}"
             )
+          end
+        end
+      end
+
+      unless config.require_materials.empty?
+        mat_name_set = (root.materials || [] of Schema::Material).compact_map(&.name).to_set
+        config.require_materials.each do |req|
+          next if req.empty?
+          unless mat_name_set.includes?(req)
+            issues << Issue.new(
+              "error",
+              "ASSERT_REQUIRE_MATERIAL",
+              "materials",
+              "Missing required material '#{req}'"
+            )
+          end
+        end
+      end
+
+      unless config.forbid_material_prefixes.empty?
+        materials = root.materials || [] of Schema::Material
+        config.forbid_material_prefixes.each do |pref|
+          next if pref.empty?
+          materials.each_with_index do |mat, m_idx|
+            if (name = mat.name) && name.starts_with?(pref)
+              issues << Issue.new(
+                "error",
+                "ASSERT_FORBID_MATERIAL_PREFIX",
+                "materials[#{m_idx}]",
+                "Material '#{name}' matches forbidden prefix '#{pref}'"
+              )
+            end
+          end
+        end
+      end
+
+      unless config.forbid_material_regexes.empty?
+        compiled_regexes = [] of {String, Regex}
+        config.forbid_material_regexes.each do |pat|
+          next if pat.empty?
+          begin
+            compiled_regexes << {pat, Regex.new(pat)}
+          rescue ex : ArgumentError
+            raise ValidationError.new("Invalid --forbid-material-regex pattern '#{pat}': #{ex.message}")
+          end
+        end
+        materials = root.materials || [] of Schema::Material
+        compiled_regexes.each do |pat, re|
+          materials.each_with_index do |mat, m_idx|
+            if (name = mat.name) && re.matches?(name)
+              issues << Issue.new(
+                "error",
+                "ASSERT_FORBID_MATERIAL_REGEX",
+                "materials[#{m_idx}]",
+                "Material '#{name}' matches forbidden regex '#{pat}'"
+              )
+            end
           end
         end
       end

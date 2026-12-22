@@ -611,7 +611,7 @@ describe "Godot 4 pipeline upgrades" do
           err_bad
         )
         rc_bad.should eq(1)
-        bad_res = Facet::Checker::CheckResult.from_json(out_bad.to_s)
+        bad_res = Facet::Batch::BatchCheckResult.from_json(out_bad.to_s).results[0]
         codes = bad_res.issues.map(&.code)
         codes.should contain("ASSERT_MIN_Y")
         codes.should contain("ASSERT_MAX_Y")
@@ -650,7 +650,7 @@ describe "Godot 4 pipeline upgrades" do
         stderr = IO::Memory.new
         rc = Facet::CLI.run(["check", veh_glb, "--config", cfg_path, "--json"], stdout, stderr)
         rc.should eq(1)
-        res = Facet::Checker::CheckResult.from_json(stdout.to_s)
+        res = Facet::Batch::BatchCheckResult.from_json(stdout.to_s).results[0]
         codes = res.issues.map(&.code)
         codes.should contain("ASSERT_MIN_Y")
         codes.should contain("ASSERT_CENTER_X")

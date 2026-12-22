@@ -681,8 +681,10 @@ describe "UV2 (TEXCOORD_1) & baked occlusionTexture workflow" do
       code_json = Facet::CLI.run(["inspect", glb_path, "--json"], json_out, stderr)
       code_json.should eq(0)
       parsed = JSON.parse(json_out.to_s)
-      parsed["uv_channels"].as_i.should eq(2)
-      parsed["mesh_summaries"][0]["uv_channels"].as_i.should eq(2)
+      parsed["total_files"].as_i.should eq(1)
+      rep = parsed["reports"][0]
+      rep["uv_channels"].as_i.should eq(2)
+      rep["mesh_summaries"][0]["uv_channels"].as_i.should eq(2)
 
       # Removing TEXCOORD_1 while occlusionTexture still references texCoord: 1 triggers MESH_PRIMITIVE_TOO_FEW_TEXCOORDS
       doc.root.meshes.not_nil![0].primitives[0].attributes.delete("TEXCOORD_1")

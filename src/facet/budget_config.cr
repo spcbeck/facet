@@ -45,6 +45,13 @@ module Facet
       property center_x_tol : Float64?
       property center_z_tol : Float64?
       property require_material_prefixes : Hash(String, Int32) | Array(String)?
+      property require_materials : Array(String)?
+      property forbid_material_prefixes : Array(String)?
+      property forbid_material_regexes : Array(String)?
+      property min_y_min : Float64?
+      property min_y_max : Float64?
+      property max_y_min : Float64?
+      property max_y_max : Float64?
       property forbid_untextured_materials : Bool?
       property allow_untextured_materials : Array(String)?
 
@@ -89,6 +96,13 @@ module Facet
         @center_x_tol : Float64? = nil,
         @center_z_tol : Float64? = nil,
         @require_material_prefixes : Hash(String, Int32) | Array(String)? = nil,
+        @require_materials : Array(String)? = nil,
+        @forbid_material_prefixes : Array(String)? = nil,
+        @forbid_material_regexes : Array(String)? = nil,
+        @min_y_min : Float64? = nil,
+        @min_y_max : Float64? = nil,
+        @max_y_min : Float64? = nil,
+        @max_y_max : Float64? = nil,
         @forbid_untextured_materials : Bool? = nil,
         @allow_untextured_materials : Array(String)? = nil,
       )
@@ -196,8 +210,30 @@ module Facet
       cx_tol = cli_set.includes?("center_x_tol") ? cli_overrides.center_x_tol : merged.center_x_tol
       cz_tol = cli_set.includes?("center_z_tol") ? cli_overrides.center_z_tol : merged.center_z_tol
       req_mat_pref = cli_set.includes?("require_material_prefixes") ? cli_overrides.require_material_prefixes : parse_node_prefixes_opt(merged.require_material_prefixes)
+      req_mats = cli_set.includes?("require_materials") ? cli_overrides.require_materials : (merged.require_materials || [] of String)
+      forbid_mat_pref = cli_set.includes?("forbid_material_prefixes") ? cli_overrides.forbid_material_prefixes : (merged.forbid_material_prefixes || [] of String)
+      forbid_mat_re = cli_set.includes?("forbid_material_regexes") ? cli_overrides.forbid_material_regexes : (merged.forbid_material_regexes || [] of String)
+      min_y_min = cli_set.includes?("min_y_min") ? cli_overrides.min_y_min : merged.min_y_min
+      min_y_max = cli_set.includes?("min_y_max") ? cli_overrides.min_y_max : merged.min_y_max
+      max_y_min = cli_set.includes?("max_y_min") ? cli_overrides.max_y_min : merged.max_y_min
+      max_y_max = cli_set.includes?("max_y_max") ? cli_overrides.max_y_max : merged.max_y_max
       forbid_untex = cli_set.includes?("forbid_untextured_materials") ? cli_overrides.forbid_untextured_materials? : (merged.forbid_untextured_materials == true)
       allow_untex = cli_set.includes?("allow_untextured_materials") ? cli_overrides.allow_untextured_materials : (merged.allow_untextured_materials || [] of String)
+
+      forbid_mat_re.each do |pat|
+        next if pat.empty?
+        begin
+          Regex.new(pat)
+        rescue ex : ArgumentError
+          raise ValidationError.new("Invalid forbid_material_regexes pattern '#{pat}' in budget config: #{ex.message}")
+        end
+      end
+      if min_y_min && min_y_max && min_y_min > min_y_max
+        raise ValidationError.new("Invalid Y-bound range in budget config: min_y_min (#{min_y_min}) cannot exceed min_y_max (#{min_y_max})")
+      end
+      if max_y_min && max_y_max && max_y_min > max_y_max
+        raise ValidationError.new("Invalid Y-bound range in budget config: max_y_min (#{max_y_min}) cannot exceed max_y_max (#{max_y_max})")
+      end
 
       Checker::CheckConfig.new(
         max_triangles: max_tris,
@@ -238,6 +274,13 @@ module Facet
         center_x_tol: cx_tol,
         center_z_tol: cz_tol,
         require_material_prefixes: req_mat_pref,
+        require_materials: req_mats,
+        forbid_material_prefixes: forbid_mat_pref,
+        forbid_material_regexes: forbid_mat_re,
+        min_y_min: min_y_min,
+        min_y_max: min_y_max,
+        max_y_min: max_y_min,
+        max_y_max: max_y_max,
         forbid_untextured_materials: forbid_untex,
         allow_untextured_materials: allow_untex
       )
@@ -287,6 +330,13 @@ module Facet
       dst.center_x_tol = src.center_x_tol unless src.center_x_tol.nil?
       dst.center_z_tol = src.center_z_tol unless src.center_z_tol.nil?
       dst.require_material_prefixes = src.require_material_prefixes unless src.require_material_prefixes.nil?
+      dst.require_materials = src.require_materials unless src.require_materials.nil?
+      dst.forbid_material_prefixes = src.forbid_material_prefixes unless src.forbid_material_prefixes.nil?
+      dst.forbid_material_regexes = src.forbid_material_regexes unless src.forbid_material_regexes.nil?
+      dst.min_y_min = src.min_y_min unless src.min_y_min.nil?
+      dst.min_y_max = src.min_y_max unless src.min_y_max.nil?
+      dst.max_y_min = src.max_y_min unless src.max_y_min.nil?
+      dst.max_y_max = src.max_y_max unless src.max_y_max.nil?
       dst.forbid_untextured_materials = src.forbid_untextured_materials unless src.forbid_untextured_materials.nil?
       dst.allow_untextured_materials = src.allow_untextured_materials unless src.allow_untextured_materials.nil?
     end

@@ -182,12 +182,36 @@ module Facet
     fun meshopt_decodeFilterQuat(buffer : Void*, count : LibC::SizeT, stride : LibC::SizeT) : Void
     fun meshopt_decodeFilterExp(buffer : Void*, count : LibC::SizeT, stride : LibC::SizeT) : Void
 
+    enum MeshoptEncodeExpMode
+      Separate        = 0
+      SharedVector    = 1
+      SharedComponent = 2
+      Clamped         = 3
+    end
+
     fun meshopt_encodeFilterOct(
       destination : Void*,
       count : LibC::SizeT,
       stride : LibC::SizeT,
       bits : Int32,
       data : LibC::Float*,
+    ) : Void
+
+    fun meshopt_encodeFilterQuat(
+      destination : Void*,
+      count : LibC::SizeT,
+      stride : LibC::SizeT,
+      bits : Int32,
+      data : LibC::Float*,
+    ) : Void
+
+    fun meshopt_encodeFilterExp(
+      destination : Void*,
+      count : LibC::SizeT,
+      stride : LibC::SizeT,
+      bits : Int32,
+      data : LibC::Float*,
+      mode : MeshoptEncodeExpMode,
     ) : Void
 
     fun meshopt_remesh(

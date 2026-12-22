@@ -309,6 +309,10 @@ module Facet
       quantize_positions = true
       level = 2
       filter_oct = true
+      filter_exp = false
+      exp_bits = 15
+      compress_animations = false
+      quat_bits = 12
 
       cmd = CommandParser.new("compress", "Usage: facet compress <input> -o <output> [options]")
       cmd.add_output
@@ -323,6 +327,16 @@ module Facet
         (val && val >= 0 && val <= 3) ? (level = val) : cmd.fail("Invalid --level value: #{v} (expected 0..3)")
       end
       cmd.parser.on("--no-oct-filter", "Disable OCTAHEDRAL filter encoding for quantized normals/tangents") { filter_oct = false }
+      cmd.parser.on("--filter-exp", "Apply EXPONENTIAL filter encoding to unquantized FLOAT attributes") { filter_exp = true }
+      cmd.parser.on("--exp-bits N", "Mantissa bit precision for EXPONENTIAL filter 1..24 (default: 15)") do |v|
+        val = v.to_i32?
+        (val && val >= 1 && val <= 24) ? (exp_bits = val) : cmd.fail("Invalid --exp-bits value: #{v} (expected 1..24)")
+      end
+      cmd.parser.on("--compress-animations", "Compress animation tracks using EXT_meshopt_compression (QUATERNION + EXPONENTIAL)") { compress_animations = true }
+      cmd.parser.on("--quat-bits N", "Component bit precision for QUATERNION filter 4..16 (default: 12)") do |v|
+        val = v.to_i32?
+        (val && val >= 4 && val <= 16) ? (quat_bits = val) : cmd.fail("Invalid --quat-bits value: #{v} (expected 4..16)")
+      end
       cmd.add_json
       if code = cmd.parse(args, stdout, stderr)
         return code
@@ -340,7 +354,11 @@ module Facet
         position_bits: position_bits,
         quantize_positions: quantize_positions,
         level: level,
-        filter_oct: filter_oct
+        filter_oct: filter_oct,
+        filter_exp: filter_exp,
+        exp_bits: exp_bits,
+        compress_animations: compress_animations,
+        quat_bits: quat_bits
       )
       report = Facet.compress(positional[0], dest, opts)
       if cmd.json_mode?
@@ -348,6 +366,7 @@ module Facet
       else
         stdout.puts "Compressed #{positional[0]} -> #{dest}"
         stdout.puts "  BufferViews compressed: #{report.views_compressed}"
+        stdout.puts "  Animation views:        #{report.animation_views_compressed}" if report.animation_views_compressed > 0
         stdout.puts "  Geometry:               #{format_bytes(report.geometry_bytes_before)} -> #{format_bytes(report.geometry_bytes_after)}"
         stdout.puts "  Payload:                #{format_bytes(report.bytes_before)} -> #{format_bytes(report.bytes_after)}"
         warn_draco_skipped(report.draco_primitives_skipped, stderr)

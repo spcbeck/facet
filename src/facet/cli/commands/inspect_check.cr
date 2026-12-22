@@ -20,13 +20,9 @@ module Facet
         return 2
       end
 
-      if positional.size == 1 && !File.directory?(positional[0])
+      if !cmd.json_mode? && positional.size == 1 && !File.directory?(positional[0])
         report = animations_only ? Inspector.inspect_animations_fast(positional[0]) : Facet.inspect(positional[0], mesh_metrics: mesh_metrics)
-        if cmd.json_mode?
-          stdout.puts report.to_json
-        else
-          print_inspect_report(report, stdout)
-        end
+        print_inspect_report(report, stdout)
       else
         batch = Batch.inspect(positional, jobs: cmd.jobs, animations_only: animations_only, mesh_metrics: mesh_metrics)
         if batch.total_files == 0
@@ -84,6 +80,13 @@ module Facet
       center_x_tol : Float64? = nil
       center_z_tol : Float64? = nil
       require_material_prefixes = Hash(String, Int32).new
+      require_materials = [] of String
+      forbid_material_prefixes = [] of String
+      forbid_material_regexes = [] of String
+      min_y_min : Float64? = nil
+      min_y_max : Float64? = nil
+      max_y_min : Float64? = nil
+      max_y_max : Float64? = nil
       forbid_untextured_materials = false
       allow_untextured_materials = [] of String
       config_path : String? = nil
@@ -325,6 +328,42 @@ module Facet
           cmd.fail("Invalid --max-y value: #{v}")
         end
       end
+      cmd.parser.on("--min-y-min Y", "Fail if world bounding-box min Y is below Y (strict, no --y-tol)") do |v|
+        val = v.to_f64?
+        if val && val.finite?
+          min_y_min = val
+          cli_set << "min_y_min"
+        else
+          cmd.fail("Invalid --min-y-min value: #{v}")
+        end
+      end
+      cmd.parser.on("--min-y-max Y", "Fail if world bounding-box min Y exceeds Y (strict, no --y-tol)") do |v|
+        val = v.to_f64?
+        if val && val.finite?
+          min_y_max = val
+          cli_set << "min_y_max"
+        else
+          cmd.fail("Invalid --min-y-max value: #{v}")
+        end
+      end
+      cmd.parser.on("--max-y-min Y", "Fail if world bounding-box max Y is below Y (strict, no --y-tol)") do |v|
+        val = v.to_f64?
+        if val && val.finite?
+          max_y_min = val
+          cli_set << "max_y_min"
+        else
+          cmd.fail("Invalid --max-y-min value: #{v}")
+        end
+      end
+      cmd.parser.on("--max-y-max Y", "Fail if world bounding-box max Y exceeds Y (strict, no --y-tol)") do |v|
+        val = v.to_f64?
+        if val && val.finite?
+          max_y_max = val
+          cli_set << "max_y_max"
+        else
+          cmd.fail("Invalid --max-y-max value: #{v}")
+        end
+      end
       cmd.parser.on("--y-tol M", "Tolerance in meters for --min-y and --max-y (default: 0.02)") do |v|
         val = v.to_f64?
         if val && val >= 0.0 && val.finite?
@@ -369,6 +408,21 @@ module Facet
           cmd.fail("Invalid --require-material-prefix value '#{v}'")
         end
       end
+      cmd.parser.on("--require-material NAME", "Require an exact material name to exist (repeatable)") do |v|
+        require_materials << v unless v.empty?
+        cli_set << "require_materials"
+      end
+      cmd.parser.on("--forbid-material-prefix PREFIX", "Fail if any material name starts with PREFIX (repeatable)") do |v|
+        forbid_material_prefixes << v unless v.empty?
+        cli_set << "forbid_material_prefixes"
+      end
+      cmd.parser.on("--forbid-material-regex PATTERN", "Fail if any material name matches PCRE2 regex PATTERN (repeatable)") do |v|
+        Regex.new(v)
+        forbid_material_regexes << v unless v.empty?
+        cli_set << "forbid_material_regexes"
+      rescue ex : ArgumentError
+        cmd.fail("Invalid --forbid-material-regex pattern '#{v}': #{ex.message}")
+      end
       cmd.parser.on("--forbid-untextured-materials", "Fail if any material (or default-material primitive) has no textures assigned") do
         forbid_untextured_materials = true
         cli_set << "forbid_untextured_materials"
@@ -393,6 +447,15 @@ module Facet
       positional = cmd.positional
       if positional.empty?
         stderr.puts "Usage: facet check <path...> [options]"
+        return 2
+      end
+
+      if (lo = min_y_min) && (hi = min_y_max) && lo > hi
+        stderr.puts "Invalid Y-bound range: --min-y-min (#{lo}) cannot exceed --min-y-max (#{hi})"
+        return 2
+      end
+      if (lo = max_y_min) && (hi = max_y_max) && lo > hi
+        stderr.puts "Invalid Y-bound range: --max-y-min (#{lo}) cannot exceed --max-y-max (#{hi})"
         return 2
       end
 
@@ -435,13 +498,20 @@ module Facet
         center_x_tol: center_x_tol,
         center_z_tol: center_z_tol,
         require_material_prefixes: require_material_prefixes,
+        require_materials: require_materials,
+        forbid_material_prefixes: forbid_material_prefixes,
+        forbid_material_regexes: forbid_material_regexes,
+        min_y_min: min_y_min,
+        min_y_max: min_y_max,
+        max_y_min: max_y_min,
+        max_y_max: max_y_max,
         forbid_untextured_materials: forbid_untextured_materials,
         allow_untextured_materials: allow_untextured_materials
       )
 
       budget_cfg = config_path.try { |path| BudgetConfig.load(path) }
 
-      if positional.size == 1 && !File.directory?(positional[0])
+      if !cmd.json_mode? && positional.size == 1 && !File.directory?(positional[0])
         resolved = budget_cfg ? BudgetConfig.resolve_for(positional[0], budget_cfg, config, cli_set) : config
         result = if cdir = cache_dir
                    b_res = Batch.check([positional[0]], config, config_resolver: ->(_f : String) { resolved }, jobs: 1, cache_dir: cdir)
@@ -449,11 +519,7 @@ module Facet
                  else
                    Facet.check(positional[0], resolved)
                  end
-        if cmd.json_mode?
-          stdout.puts result.to_json
-        else
-          print_check_result(result, stdout)
-        end
+        print_check_result(result, stdout)
         result.passed? ? 0 : 1
       else
         resolver : Proc(String, Checker::CheckConfig)? = nil

@@ -43,6 +43,13 @@ module Facet
       getter center_x_tol : Float64?
       getter center_z_tol : Float64?
       getter require_material_prefixes : Hash(String, Int32)
+      getter require_materials : Array(String)
+      getter forbid_material_prefixes : Array(String)
+      getter forbid_material_regexes : Array(String)
+      getter min_y_min : Float64?
+      getter min_y_max : Float64?
+      getter max_y_min : Float64?
+      getter max_y_max : Float64?
       getter? forbid_untextured_materials : Bool
       getter allow_untextured_materials : Array(String)
 
@@ -85,6 +92,13 @@ module Facet
         @center_x_tol : Float64? = nil,
         @center_z_tol : Float64? = nil,
         @require_material_prefixes : Hash(String, Int32) = Hash(String, Int32).new,
+        @require_materials : Array(String) = [] of String,
+        @forbid_material_prefixes : Array(String) = [] of String,
+        @forbid_material_regexes : Array(String) = [] of String,
+        @min_y_min : Float64? = nil,
+        @min_y_max : Float64? = nil,
+        @max_y_min : Float64? = nil,
+        @max_y_max : Float64? = nil,
         @forbid_untextured_materials : Bool = false,
         @allow_untextured_materials : Array(String) = [] of String,
       )
@@ -102,6 +116,8 @@ module Facet
           @include_metrics, @max_splats, @forbid_uncompressed_splats, @require_physics_collider,
           @min_y, @max_y, @y_tol, @center_x_tol, @center_z_tol,
           @require_material_prefixes.to_a.sort_by(&.[0]),
+          @require_materials, @forbid_material_prefixes, @forbid_material_regexes,
+          @min_y_min, @min_y_max, @max_y_min, @max_y_max,
           @forbid_untextured_materials, @allow_untextured_materials,
         }.to_s
       end
@@ -333,6 +349,8 @@ module Facet
                     config.include_metrics? || !config.max_splats.nil? ||
                     config.forbid_uncompressed_splats? || config.require_physics_collider? ||
                     !config.min_y.nil? || !config.max_y.nil? ||
+                    !config.min_y_min.nil? || !config.min_y_max.nil? ||
+                    !config.max_y_min.nil? || !config.max_y_max.nil? ||
                     !config.center_x_tol.nil? || !config.center_z_tol.nil?
       return unless need_report
       Inspector.inspect(doc)

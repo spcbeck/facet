@@ -34,7 +34,9 @@ describe Facet::CLI do
       # inspect --json
       stdout.clear
       Facet::CLI.run(["inspect", glb_path, "--json"], stdout, err).should eq(0)
-      insp = JSON.parse(stdout.to_s)
+      insp_batch = JSON.parse(stdout.to_s)
+      insp_batch["total_files"].as_i.should eq(1)
+      insp = insp_batch["reports"][0]
       insp["triangles"].as_i64.should eq(1_i64)
       insp["images"].as_i.should eq(1)
 
@@ -46,7 +48,9 @@ describe Facet::CLI do
       # check fail -> exit 1
       stdout.clear
       Facet::CLI.run(["check", glb_path, "--max-texture-size", "32", "--json"], stdout, err).should eq(1)
-      JSON.parse(stdout.to_s)["passed"].as_bool.should be_false
+      chk_fail = JSON.parse(stdout.to_s)
+      chk_fail["passed"].as_bool.should be_false
+      chk_fail["results"][0]["passed"].as_bool.should be_false
 
       # unpack
       stdout.clear
@@ -185,7 +189,10 @@ describe Facet::CLI do
       File.write(cfg_path, %({"defaults":{"deep":true,"max_triangles":100}}))
       stdout.clear
       Facet::CLI.run(["check", tan_glb, "--config", cfg_path, "--json"], stdout, err).should eq(0)
-      JSON.parse(stdout.to_s)["passed"].as_bool.should be_true
+      chk = JSON.parse(stdout.to_s)
+      chk["passed"].as_bool.should be_true
+      chk["total_files"].as_i.should eq(1)
+      chk["results"][0]["passed"].as_bool.should be_true
     end
   end
 

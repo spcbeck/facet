@@ -137,7 +137,8 @@ describe "Wave A UV and mesh quality diagnostics" do
       code = Facet::CLI.run(["inspect", glb, "--mesh-metrics", "--json"], stdout, stderr)
       code.should eq(0)
       parsed = JSON.parse(stdout.to_s)
-      parsed["mesh_metrics"]["max_uv_overlap_fraction"].as_f.should eq(0.0)
+      parsed["total_files"].as_i.should eq(1)
+      parsed["reports"][0]["mesh_metrics"]["max_uv_overlap_fraction"].as_f.should eq(0.0)
     end
   end
 
@@ -163,7 +164,7 @@ describe "Wave A UV and mesh quality diagnostics" do
       stderr = IO::Memory.new
       code = Facet::CLI.run(["check", glb, "--max-uv-overlap", "0.05", "--json"], stdout, stderr)
       code.should eq(1)
-      res = Facet::Checker::CheckResult.from_json(stdout.to_s)
+      res = Facet::Batch::BatchCheckResult.from_json(stdout.to_s).results[0]
       res.passed?.should be_false
       res.issues.any? { |i| i.code == "ASSERT_UV_OVERLAP" }.should be_true
     end
@@ -207,7 +208,7 @@ describe "Wave A UV and mesh quality diagnostics" do
       stderr = IO::Memory.new
       code = Facet::CLI.run(["check", glb, "--config", cfg_path, "--json"], stdout, stderr)
       code.should eq(1)
-      res = Facet::Checker::CheckResult.from_json(stdout.to_s)
+      res = Facet::Batch::BatchCheckResult.from_json(stdout.to_s).results[0]
       res.issues.any? { |i| i.code == "NON_MANIFOLD_EDGES" }.should be_true
       res.issues.any? { |i| i.code == "ASSERT_TEXEL_DENSITY_MIN" }.should be_true
 
@@ -216,7 +217,7 @@ describe "Wave A UV and mesh quality diagnostics" do
       stderr2 = IO::Memory.new
       code2 = Facet::CLI.run(["check", glb, "--max-texel-density", "5.0", "--json"], stdout2, stderr2)
       code2.should eq(1)
-      res2 = Facet::Checker::CheckResult.from_json(stdout2.to_s)
+      res2 = Facet::Batch::BatchCheckResult.from_json(stdout2.to_s).results[0]
       res2.issues.any? { |i| i.code == "ASSERT_TEXEL_DENSITY_MAX" }.should be_true
     end
   end
