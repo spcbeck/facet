@@ -175,4 +175,159 @@ describe "Native BasisU KTX2 encoding" do
       end
     end
   end
+
+  it "encodes custom LDR mip chains in KTX2 without regenerating mips" do
+    make_solid = ->(w : Int32, h : Int32, r : UInt8, g : UInt8, b : UInt8, a : UInt8) do
+      buf = Bytes.new(w * h * 4)
+      (w * h).times do |i|
+        off = i * 4
+        buf[off] = r
+        buf[off + 1] = g
+        buf[off + 2] = b
+        buf[off + 3] = a
+      end
+      Facet::NativeImage::DecodedRGBA.new(buf, w, h)
+    end
+
+    level_count = ->(ktx : Bytes) { IO::ByteFormat::LittleEndian.decode(UInt32, ktx[40, 4]) }
+    dfd_transfer = ->(ktx : Bytes) do
+      dfd_off = IO::ByteFormat::LittleEndian.decode(UInt32, ktx[48, 4]).to_i32
+      ktx[dfd_off + 14]
+    end
+
+    # Partial 3-level chain (32x32, 16x16, 8x8) with distinct colors per level
+    partial_mips = [
+      make_solid.call(32, 32, 220_u8, 40_u8, 40_u8, 255_u8),
+      make_solid.call(16, 16, 40_u8, 220_u8, 40_u8, 255_u8),
+      make_solid.call(8, 8, 40_u8, 40_u8, 220_u8, 255_u8),
+    ]
+
+    {"uastc", "etc1s", "auto", "xuastc_4x4"}.each do |mode|
+      ktx_lin = Facet::BasisU.encode_ktx2_mips(partial_mips, mode: mode, is_data: true, quality: 85, rdo: false, threads: 2)
+      ktx_lin[0, 12].should eq(Facet::ImageInfo::KTX2_SIGNATURE)
+      level_count.call(ktx_lin).should eq(3_u32)
+      dfd_transfer.call(ktx_lin).should eq(1_u8) # KTX2_KHR_DF_TRANSFER_LINEAR
+
+      info = Facet::ImageInfo.inspect(ktx_lin)
+      info.width.should eq(32)
+      info.height.should eq(32)
+
+      ktx_srgb = Facet::BasisU.encode_ktx2_mips(partial_mips, mode: mode, is_data: false, quality: 85, rdo: true, threads: 2)
+      level_count.call(ktx_srgb).should eq(3_u32)
+      dfd_transfer.call(ktx_srgb).should eq(2_u8) # KTX2_KHR_DF_TRANSFER_SRGB
+    end
+
+    # Custom mip data differs from regenerating mips from mip 0 (all-red)
+    red_mips = [
+      make_solid.call(32, 32, 220_u8, 40_u8, 40_u8, 255_u8),
+      make_solid.call(16, 16, 220_u8, 40_u8, 40_u8, 255_u8),
+      make_solid.call(8, 8, 220_u8, 40_u8, 40_u8, 255_u8),
+    ]
+    custom_ktx = Facet::BasisU.encode_ktx2_mips(partial_mips, mode: "uastc", is_data: true, quality: 90, rdo: false, threads: 2)
+    uniform_ktx = Facet::BasisU.encode_ktx2_mips(red_mips, mode: "uastc", is_data: true, quality: 90, rdo: false, threads: 2)
+    custom_ktx.should_not eq(uniform_ktx)
+
+    # Full chain down to 1x1 and single-mip chain
+    full_mips = [
+      make_solid.call(16, 16, 200_u8, 100_u8, 50_u8, 255_u8),
+      make_solid.call(8, 8, 100_u8, 200_u8, 50_u8, 255_u8),
+      make_solid.call(4, 4, 50_u8, 100_u8, 200_u8, 255_u8),
+      make_solid.call(2, 2, 180_u8, 180_u8, 40_u8, 255_u8),
+      make_solid.call(1, 1, 90_u8, 90_u8, 90_u8, 255_u8),
+    ]
+    level_count.call(Facet::BasisU.encode_ktx2_mips(full_mips, mode: "uastc", is_data: true, threads: 2)).should eq(5_u32)
+    level_count.call(Facet::BasisU.encode_ktx2_mips([full_mips[0]], mode: "uastc", is_data: true, threads: 2)).should eq(1_u32)
+
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_ktx2_mips([] of Facet::NativeImage::DecodedRGBA)
+    end
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_ktx2_mips(partial_mips, mode: "uastc_hdr_4x4")
+    end
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_ktx2_mips([partial_mips[0], partial_mips[2]])
+    end
+  end
+
+  it "encodes 2D and 6-face cubemap mip chains directly to BC7 and ETC2 blocks" do
+    make_pattern = ->(w : Int32, h : Int32, seed : Int32, alpha : UInt8) do
+      buf = Bytes.new(w * h * 4)
+      h.times do |y|
+        w.times do |x|
+          off = (y * w + x) * 4
+          buf[off] = ((seed * 37 + x * 13) % 256).to_u8
+          buf[off + 1] = ((seed * 59 + y * 17) % 256).to_u8
+          buf[off + 2] = ((seed * 83 + (x + y) * 9) % 256).to_u8
+          buf[off + 3] = alpha
+        end
+      end
+      Facet::NativeImage::DecodedRGBA.new(buf, w, h)
+    end
+
+    expected_level_bytes = ->(w : Int32, h : Int32, bpb : Int32) do
+      ((w + 3) // 4) * ((h + 3) // 4) * bpb
+    end
+
+    dims = [{16, 16}, {8, 8}, {4, 4}, {2, 2}, {1, 1}]
+    mips_2d = dims.map_with_index { |(w, h), lvl| [make_pattern.call(w, h, lvl + 1, (lvl.even? ? 255_u8 : 180_u8))] }
+    mips_cube = dims.map_with_index do |(w, h), lvl|
+      Array.new(6) { |face| make_pattern.call(w, h, (lvl + 1) * 10 + face, 200_u8) }
+    end
+
+    formats = {
+      "bc7"             => 16,
+      "bc7_srgb"        => 16,
+      "etc2_rgb8"       => 8,
+      "etc2_rgb8_srgb"  => 8,
+      "etc2_rgba8"      => 16,
+      "etc2_rgba8_srgb" => 16,
+    }
+
+    formats.each do |fmt, bpb|
+      out_2d = Facet::BasisU.encode_blocks(mips_2d, format: fmt, quality: 85, threads: 2)
+      out_2d.size.should eq(dims.size)
+      dims.each_with_index do |(w, h), lvl|
+        out_2d[lvl].size.should eq(1)
+        out_2d[lvl][0].size.should eq(expected_level_bytes.call(w, h, bpb))
+      end
+
+      out_cube = Facet::BasisU.encode_blocks(mips_cube, format: fmt, quality: 85, threads: 2)
+      out_cube.size.should eq(dims.size)
+      dims.each_with_index do |(w, h), lvl|
+        out_cube[lvl].size.should eq(6)
+        exp = expected_level_bytes.call(w, h, bpb)
+        out_cube[lvl].each(&.size.should(eq(exp)))
+        out_cube[lvl].uniq.size.should be > 1
+      end
+    end
+
+    # Exercise all BC7 encoder quality tiers (bc7f levels 0/1 and bc7e_scalar levels 2/4) and single/multi-threaded paths
+    mips_32 = [[make_pattern.call(32, 32, 3, 255_u8)]]
+    {40, 65, 85, 95}.each do |q|
+      res_mt = Facet::BasisU.encode_blocks(mips_32, format: "bc7", quality: q, threads: 4)
+      res_st = Facet::BasisU.encode_blocks(mips_32, format: "bc7", quality: q, threads: 1)
+      res_mt[0][0].size.should eq(8 * 8 * 16)
+      res_mt[0][0].should eq(res_st[0][0])
+    end
+
+    # Exercise ETC2 quality tiers
+    {30, 60, 85, 95}.each do |q|
+      res = Facet::BasisU.encode_blocks(mips_2d, format: "etc2_rgba8", quality: q, threads: 2)
+      res.size.should eq(dims.size)
+      res[0][0].size.should eq(256)
+    end
+
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_blocks(mips_2d, format: "astc_4x4")
+    end
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_blocks([mips_cube[0][0, 2]], format: "bc7")
+    end
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_blocks([] of Array(Facet::NativeImage::DecodedRGBA), format: "bc7")
+    end
+    expect_raises(Facet::ValidationError) do
+      Facet::BasisU.encode_blocks([mips_2d[0], mips_2d[2]], format: "bc7")
+    end
+  end
 end
