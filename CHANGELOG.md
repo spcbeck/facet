@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
+### Added
+* **Material & vertical envelope check budgets (`Facet::BudgetConfig`, `Facet::Checker`):** Added `require_materials`, `forbid_material_prefixes`, `forbid_material_regexes`, `min_y_min`, `min_y_max`, `max_y_min`, and `max_y_max` validation rules and CLI flags.
+* **Meshoptimizer exponential & animation filters (`Facet::Transforms::MeshoptCompress`, `Facet::LibMeshopt`):** Added `filter_exp`, `exp_bits`, `compress_animations`, and `quat_bits` options and CLI flags for floating-point exponential filtering and quaternion animation compression.
+
 ## [0.9.0] - 2026-12-17
 
 ### Added
