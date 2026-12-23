@@ -6,11 +6,13 @@ module Facet
       getter? center : Bool
       getter? ground : Bool
       getter scale_to : Float64?
+      getter preset : String?
 
       def initialize(
         @center : Bool = true,
         @ground : Bool = false,
         @scale_to : Float64? = nil,
+        @preset : String? = nil,
       )
       end
     end
@@ -24,6 +26,13 @@ module Facet
       getter new_max : Array(Float64)?
       getter scale_factor : Float64
       getter translation : Array(Float64)
+      @[JSON::Field(emit_null: false)]
+      getter rotation : Array(Float64)? = nil
+      @[JSON::Field(emit_null: false)]
+      getter preset : String? = nil
+      @[JSON::Field(emit_null: false)]
+      getter tangents_valid : Bool? = nil
+      getter missing_tangents : Int32 = 0
 
       def initialize(
         @original_min : Array(Float64)?,
@@ -32,12 +41,22 @@ module Facet
         @new_max : Array(Float64)?,
         @scale_factor : Float64,
         @translation : Array(Float64),
+        @rotation : Array(Float64)? = nil,
+        @preset : String? = nil,
+        @tangents_valid : Bool? = nil,
+        @missing_tangents : Int32 = 0,
       )
       end
     end
 
     module Normalize
       def self.apply(doc : Document, options : NormalizeOptions = NormalizeOptions.new) : NormalizeReport
+        preset = options.preset.try(&.strip.downcase)
+        if preset && !preset.empty? && !{"gltf", "ue5"}.includes?(preset)
+          raise ValidationError.new("Unsupported normalize preset '#{options.preset}' (expected gltf or ue5)")
+        end
+        ue5_preset = preset == "ue5"
+
         before = DocumentMetrics.summarize(doc, compute_bounds: true)
         bmin = before.bounds_min
         bmax = before.bounds_max
@@ -48,8 +67,10 @@ module Facet
             original_max: nil,
             new_min: nil,
             new_max: nil,
-            scale_factor: 1.0,
-            translation: [0.0, 0.0, 0.0]
+            scale_factor: ue5_preset ? UE5::CM_PER_METER : 1.0,
+            translation: [0.0, 0.0, 0.0],
+            rotation: ue5_preset ? UE5::Z_UP_X_FWD_QUAT.dup : nil,
+            preset: preset
           )
         end
 
@@ -58,11 +79,12 @@ module Facet
         dz = bmax[2] - bmin[2]
         max_extent = {dx, dy, dz}.max
 
-        scale_factor = if target = options.scale_to
-                         max_extent > 0.0 ? (target / max_extent) : 1.0
-                       else
-                         1.0
-                       end
+        base_scale = if target = options.scale_to
+                       max_extent > 0.0 ? (target / max_extent) : 1.0
+                     else
+                       1.0
+                     end
+        scale_factor = ue5_preset ? (base_scale * UE5::CM_PER_METER) : base_scale
 
         cx = (bmin[0] + bmax[0]) * 0.5
         cy = (bmin[1] + bmax[1]) * 0.5
@@ -78,10 +100,24 @@ module Facet
                0.0
              end
 
-        translation = [tx, ty, tz]
+        rotation = ue5_preset ? UE5::Z_UP_X_FWD_QUAT.dup : nil
+        translation = if ue5_preset
+                        [tz, tx, ty]
+                      else
+                        [tx, ty, tz]
+                      end
         scale_vec = [scale_factor, scale_factor, scale_factor]
 
-        wrap_scene_roots(doc.root, translation, scale_vec)
+        wrap_scene_roots(doc.root, translation, scale_vec, rotation)
+
+        tangents_valid : Bool? = nil
+        missing_tangents = 0
+        if ue5_preset
+          tan_issues = [] of Checker::Issue
+          Checker.validate_tangent_attributes(doc, tan_issues, require_presence: true)
+          tangents_valid = tan_issues.none? { |i| i.severity == "error" }
+          missing_tangents = tan_issues.count { |i| i.code == "ASSERT_REQUIRE_TANGENTS" }
+        end
 
         after = DocumentMetrics.summarize(doc, compute_bounds: true)
         NormalizeReport.new(
@@ -90,11 +126,20 @@ module Facet
           new_min: after.bounds_min,
           new_max: after.bounds_max,
           scale_factor: scale_factor,
-          translation: translation
+          translation: translation,
+          rotation: rotation,
+          preset: preset,
+          tangents_valid: tangents_valid,
+          missing_tangents: missing_tangents
         )
       end
 
-      private def self.wrap_scene_roots(root : Schema::Root, translation : Array(Float64), scale : Array(Float64)) : Nil
+      private def self.wrap_scene_roots(
+        root : Schema::Root,
+        translation : Array(Float64),
+        scale : Array(Float64),
+        rotation : Array(Float64)? = nil,
+      ) : Nil
         nodes = root.nodes
         return if nodes.nil? || nodes.empty?
 
@@ -109,6 +154,7 @@ module Facet
             name: "FacetNormalizedRoot",
             children: root_nodes,
             translation: translation,
+            rotation: rotation,
             scale: scale
           )
           nodes << wrapper
@@ -141,6 +187,7 @@ module Facet
             name: "FacetNormalizedRoot",
             children: valid_children,
             translation: translation,
+            rotation: rotation,
             scale: scale
           )
           nodes << wrapper

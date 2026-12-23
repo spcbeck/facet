@@ -442,7 +442,7 @@ module Facet
         validate_texture_content(doc, config, issues)
       end
 
-      if !config.max_uv_overlap.nil? || !config.min_texel_density.nil? || !config.max_texel_density.nil? || config.check_non_manifold?
+      if !config.max_uv_overlap.nil? || !config.min_texel_density.nil? || !config.max_texel_density.nil? || config.check_non_manifold? || config.check_watertight?
         metrics = MeshAnalyzer.analyze(doc)
         if max_ov = config.max_uv_overlap
           if metrics.max_uv_overlap_fraction > max_ov
@@ -483,6 +483,284 @@ module Facet
             "meshes",
             "Detected #{metrics.non_manifold_edges} non-manifold edge(s) across mesh primitives"
           )
+        end
+        if config.check_watertight? && (metrics.boundary_edges > 0 || metrics.non_manifold_edges > 0)
+          issues << Issue.new(
+            "error",
+            "NON_WATERTIGHT_MESH",
+            "meshes",
+            "Mesh is not watertight (boundary_edges=#{metrics.boundary_edges}, non_manifold_edges=#{metrics.non_manifold_edges})"
+          )
+        end
+      end
+
+      if config.check_sliver_tris?
+        validate_sliver_triangles(doc, config.sliver_aspect_ratio, issues)
+      end
+
+      if max_slots = config.max_material_slots
+        raise ValidationError.new("max_material_slots must be >= 1 (got #{max_slots})") if max_slots < 1
+        validate_max_material_slots(root, max_slots, issues)
+      end
+
+      if max_inf = config.max_bone_influences
+        unless max_inf == 4 || max_inf == 8
+          raise ValidationError.new("max_bone_influences must be 4 or 8 (got #{max_inf})")
+        end
+        validate_max_bone_influences(doc, max_inf, issues)
+      end
+
+      if config.require_single_root_bone?
+        validate_single_root_bone(root, issues)
+      end
+
+      if config.check_uv1_non_overlap?
+        validate_uv1_non_overlap(doc, config.max_uv1_overlap, issues)
+      end
+
+      if config.require_tangents?
+        validate_tangent_attributes(doc, issues, require_presence: true)
+      end
+    end
+
+    private def self.validate_sliver_triangles(doc : Document, max_aspect : Float64, issues : Array(Issue)) : Nil
+      threshold = max_aspect > 0.0 ? max_aspect : 100.0
+      (doc.root.meshes || [] of Schema::Mesh).each_with_index do |mesh, m_idx|
+        mesh.primitives.each_with_index do |prim, p_idx|
+          next unless prim.mode.nil? || prim.mode == 4
+          pos_acc = prim.attributes["POSITION"]?
+          next unless pos_acc
+          pos_view = doc.accessor_view(pos_acc)
+          next unless pos_view && pos_view.count > 0
+          idx_view = prim.indices.try { |id| doc.accessor_view(id) }
+          tri_count = idx_view ? (idx_view.count // 3) : (pos_view.count // 3)
+          slivers = 0
+          tri_count.times do |ti|
+            if iv = idx_view
+              i0 = iv.read_index(ti * 3).to_i32
+              i1 = iv.read_index(ti * 3 + 1).to_i32
+              i2 = iv.read_index(ti * 3 + 2).to_i32
+            else
+              i0, i1, i2 = ti * 3, ti * 3 + 1, ti * 3 + 2
+            end
+            next if i0 >= pos_view.count || i1 >= pos_view.count || i2 >= pos_view.count
+            p0 = pos_view.read_vec3(i0)
+            p1 = pos_view.read_vec3(i1)
+            p2 = pos_view.read_vec3(i2)
+            e0 = (p1 - p0).length
+            e1 = (p2 - p1).length
+            e2 = (p0 - p2).length
+            max_e = ::Math.max(e0, ::Math.max(e1, e2))
+            twice_area = (p1 - p0).cross(p2 - p0).length
+            if twice_area < 1e-12 || (max_e * max_e) / twice_area > threshold
+              slivers += 1
+            end
+          end
+          if slivers > 0
+            issues << Issue.new(
+              "warning",
+              "SLIVER_TRIANGLES",
+              "meshes[#{m_idx}].primitives[#{p_idx}]",
+              "#{slivers} degenerate/sliver triangle(s) exceed aspect ratio #{threshold.round(1)}"
+            )
+          end
+        end
+      end
+    end
+
+    private def self.validate_max_material_slots(root : Schema::Root, max_slots : Int32, issues : Array(Issue)) : Nil
+      collision_meshes = Set(Int32).new
+      (root.nodes || [] of Schema::Node).each do |node|
+        if (mi = node.mesh) && UE5.collision_node_name?(node.name)
+          collision_meshes << mi
+        end
+      end
+      (root.meshes || [] of Schema::Mesh).each_with_index do |mesh, m_idx|
+        next if collision_meshes.includes?(m_idx) || UE5.collision_node_name?(mesh.name)
+        slots = Set(Int32?).new
+        mesh.primitives.each { |prim| slots << prim.material }
+        if slots.size > max_slots
+          mesh_label = mesh.name || "meshes[#{m_idx}]"
+          issues << Issue.new(
+            "error",
+            "BUDGET_MAX_MATERIAL_SLOTS",
+            "meshes[#{m_idx}]",
+            "Mesh '#{mesh_label}' uses #{slots.size} material slot(s), exceeding max_material_slots=#{max_slots}"
+          )
+        end
+      end
+    end
+
+    private def self.validate_max_bone_influences(doc : Document, max_influences : Int32, issues : Array(Issue)) : Nil
+      (doc.root.meshes || [] of Schema::Mesh).each_with_index do |mesh, m_idx|
+        mesh.primitives.each_with_index do |prim, p_idx|
+          weight_views = [] of AccessorView
+          set_idx = 0
+          while w_acc_i = prim.attributes["WEIGHTS_#{set_idx}"]?
+            if view = doc.accessor_view(w_acc_i)
+              weight_views << view
+            end
+            set_idx += 1
+          end
+          next if weight_views.empty?
+
+          vcount = weight_views[0].count
+          over_limit = 0
+          vcount.times do |vi|
+            active = 0
+            weight_views.each do |wv|
+              next unless vi < wv.count
+              w = wv.read_vec4(vi)
+              active += 1 if w.x > 1e-6
+              active += 1 if w.y > 1e-6
+              active += 1 if w.z > 1e-6
+              active += 1 if w.w > 1e-6
+            end
+            over_limit += 1 if active > max_influences
+          end
+
+          if over_limit > 0
+            issues << Issue.new(
+              "error",
+              "ASSERT_MAX_BONE_INFLUENCES",
+              "meshes[#{m_idx}].primitives[#{p_idx}]",
+              "#{over_limit} vertex/vertices exceed max_bone_influences=#{max_influences}"
+            )
+          end
+        end
+      end
+    end
+
+    private def self.validate_single_root_bone(root : Schema::Root, issues : Array(Issue)) : Nil
+      skins = root.skins || [] of Schema::Skin
+      return if skins.empty?
+      nodes = root.nodes || [] of Schema::Node
+
+      parent_of = Hash(Int32, Int32).new
+      nodes.each_with_index do |node, p_idx|
+        (node.children || [] of Int32).each do |c_idx|
+          parent_of[c_idx] = p_idx
+        end
+      end
+
+      skins.each_with_index do |skin, s_idx|
+        joint_set = skin.joints.to_set
+        roots = skin.joints.select do |j_idx|
+          p_idx = parent_of[j_idx]?
+          p_idx.nil? || !joint_set.includes?(p_idx)
+        end.uniq!
+        if roots.size != 1
+          sk_name = skin.name || "skins[#{s_idx}]"
+          issues << Issue.new(
+            "error",
+            "ASSERT_SINGLE_ROOT_BONE",
+            "skins[#{s_idx}]",
+            "Skin '#{sk_name}' has #{roots.size} root bone(s) (expected exactly 1 for UE5)"
+          )
+        end
+      end
+    end
+
+    private def self.validate_uv1_non_overlap(doc : Document, max_overlap : Float64, issues : Array(Issue)) : Nil
+      grid_n = 512
+      grid = Slice(UInt16).new(grid_n * grid_n, 0_u16)
+      any_uv1 = false
+      oob = 0
+
+      (doc.root.meshes || [] of Schema::Mesh).each_with_index do |mesh, m_idx|
+        next if UE5.collision_node_name?(mesh.name)
+        mesh.primitives.each_with_index do |prim, p_idx|
+          next unless prim.mode.nil? || prim.mode == 4
+          uv_acc = prim.attributes["TEXCOORD_1"]?
+          next unless uv_acc
+          uv_view = doc.accessor_view(uv_acc)
+          next unless uv_view && uv_view.count > 0
+          any_uv1 = true
+
+          prim_oob = 0
+          uv_view.count.times do |vi|
+            uv = uv_view.read_vec2(vi)
+            if !uv.x.finite? || !uv.y.finite? || uv.x < -1e-4 || uv.x > 1.0001 || uv.y < -1e-4 || uv.y > 1.0001
+              prim_oob += 1
+            end
+          end
+          if prim_oob > 0
+            oob += prim_oob
+            issues << Issue.new(
+              "error",
+              "UV1_OUT_OF_RANGE",
+              "meshes[#{m_idx}].primitives[#{p_idx}].attributes.TEXCOORD_1",
+              "#{prim_oob} UV1 lightmap coordinate(s) lie outside [0, 1]"
+            )
+          end
+
+          idx_view = prim.indices.try { |id| doc.accessor_view(id) }
+          tri_count = idx_view ? (idx_view.count // 3) : (uv_view.count // 3)
+          tri_count.times do |ti|
+            if iv = idx_view
+              i0 = iv.read_index(ti * 3).to_i32
+              i1 = iv.read_index(ti * 3 + 1).to_i32
+              i2 = iv.read_index(ti * 3 + 2).to_i32
+            else
+              i0, i1, i2 = ti * 3, ti * 3 + 1, ti * 3 + 2
+            end
+            next if i0 >= uv_view.count || i1 >= uv_view.count || i2 >= uv_view.count
+            u0 = uv_view.read_vec2(i0)
+            u1 = uv_view.read_vec2(i1)
+            u2 = uv_view.read_vec2(i2)
+            rasterize_uv1_strict(grid, grid_n, u0, u1, u2)
+          end
+        end
+      end
+
+      return unless any_uv1 && oob == 0
+      covered = 0
+      overlapped = 0
+      grid.each do |val|
+        if val > 0_u16
+          covered += 1
+          overlapped += 1 if val > 1_u16
+        end
+      end
+      return if covered == 0
+      ov_frac = overlapped.to_f64 / covered.to_f64
+      if ov_frac > max_overlap
+        issues << Issue.new(
+          "error",
+          "ASSERT_UV1_OVERLAP",
+          "uv1",
+          "UV1 lightmap overlap #{(ov_frac * 100.0).round(2)}% exceeds max #{(max_overlap * 100.0).round(2)}%"
+        )
+      end
+    end
+
+    private def self.rasterize_uv1_strict(grid : Slice(UInt16), n : Int32, a : Math::Vec2, b : Math::Vec2, c : Math::Vec2) : Nil
+      scale = (n - 1).to_f64
+      ax, ay = a.x * scale, a.y * scale
+      bx, by = b.x * scale, b.y * scale
+      cx, cy = c.x * scale, c.y * scale
+      area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+      return if area.abs < 1e-8
+
+      min_x = ::Math.max(0, ::Math.min(ax, ::Math.min(bx, cx)).floor.to_i32)
+      max_x = ::Math.min(n - 1, ::Math.max(ax, ::Math.max(bx, cx)).ceil.to_i32)
+      min_y = ::Math.max(0, ::Math.min(ay, ::Math.min(by, cy)).floor.to_i32)
+      max_y = ::Math.min(n - 1, ::Math.max(ay, ::Math.max(by, cy)).ceil.to_i32)
+      return if min_x > max_x || min_y > max_y
+
+      inv_area = 1.0 / area
+      (min_y..max_y).each do |y|
+        py = y.to_f64 + 0.5
+        row = y * n
+        (min_x..max_x).each do |x|
+          px = x.to_f64 + 0.5
+          w0 = ((bx - px) * (cy - py) - (cx - px) * (by - py)) * inv_area
+          w1 = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) * inv_area
+          w2 = 1.0 - w0 - w1
+          if w0 > 1e-3 && w1 > 1e-3 && w2 > 1e-3
+            cur = grid[row + x]
+            grid[row + x] = cur < UInt16::MAX ? (cur + 1_u16) : cur
+          end
         end
       end
     end

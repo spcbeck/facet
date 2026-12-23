@@ -284,7 +284,7 @@ module Facet
             Join.apply(
               doc,
               JoinOptions.new(
-                preserve_prefixes: (options.preserve_prefixes + options.protect_prefixes).uniq,
+                preserve_prefixes: (options.preserve_prefixes + options.protect_prefixes + UE5::PRESERVED_PREFIXES).uniq,
                 preserve_nodes: options.preserve_nodes,
                 preserve_globs: options.preserve_globs,
                 preserve_markers: options.preserve_markers,
@@ -294,13 +294,14 @@ module Facet
             )
           end
 
+          protected_prefs = (options.protect_prefixes + UE5::PRESERVED_PREFIXES).uniq
           if r_res = options.remesh_resolution
             Remesh.apply(
               doc,
               RemeshOptions.new(
                 resolution: r_res,
                 skip_materials: options.skip_materials,
-                protect_prefixes: options.protect_prefixes
+                protect_prefixes: protected_prefs
               )
             )
           end
@@ -313,7 +314,7 @@ module Facet
               lock_border: options.lock_border?,
               weld: options.weld?,
               skip_materials: options.skip_materials,
-              protect_prefixes: options.protect_prefixes
+              protect_prefixes: protected_prefs
             )
           )
 

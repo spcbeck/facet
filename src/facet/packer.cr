@@ -419,7 +419,10 @@ module Facet
     end
 
     def self.save_document(doc : Document, output_path : String, keep_external_images : Bool = false) : Int64
-      if File.extname(output_path).downcase == ".gltf"
+      ext = File.extname(output_path).downcase
+      if ext == ".usda"
+        USDA.write(doc, output_path).bytes
+      elsif ext == ".gltf"
         res = unpack_document(doc, output_path, keep_external_images: keep_external_images)
         out_dir = File.dirname(output_path)
         total = File.size(output_path).to_i64

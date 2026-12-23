@@ -195,6 +195,14 @@ module Facet
         @uv_channels : Int32 = 0,
       )
       end
+
+      def ue5_collision_nodes : Array(String)
+        UE5.collision_nodes(@node_names)
+      end
+
+      def socket_nodes : Array(String)
+        UE5.socket_nodes(@node_names)
+      end
     end
 
     def self.inspect(doc : Document, mesh_metrics : Bool = false) : Report

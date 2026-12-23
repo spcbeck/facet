@@ -43,6 +43,8 @@ module Facet
       getter? normalize_center : Bool
       getter? normalize_ground : Bool
       getter normalize_scale_to : Float64?
+      getter normalize_preset : String?
+      getter? nanite : Bool
       getter? quantize : Bool
       getter? compress : Bool
       getter? emit_lods : Bool
@@ -102,6 +104,8 @@ module Facet
         @normalize_center : Bool = true,
         @normalize_ground : Bool = false,
         @normalize_scale_to : Float64? = nil,
+        @normalize_preset : String? = nil,
+        @nanite : Bool = false,
         @quantize : Bool = false,
         @compress : Bool = false,
         @emit_lods : Bool = false,
@@ -135,6 +139,7 @@ module Facet
           @resize_ktx2_mode, @resize_color_max_size, @resize_normal_max_size,
           @resize_orm_max_size, @resize_emissive_max_size, @resize_renormalize_normals,
           @normalize, @normalize_center, @normalize_ground, @normalize_scale_to,
+          @normalize_preset, @nanite,
           @quantize, @compress, @emit_lods, @lod_tiers, @lod_error, @lod_lock_border,
           @lod_join, @lod_preserve_prefixes, @lod_preserve_globs, @lod_preserve_markers,
           @lod_preserve_materials, @lod_merge_identical_anims, @lod_skip_materials,
@@ -166,6 +171,7 @@ module Facet
       getter prune : PruneReport?
       @[JSON::Field(emit_null: false)]
       getter lod : LodReport? = nil
+      getter? nanite : Bool = false
 
       def initialize(
         @input : String,
@@ -187,6 +193,7 @@ module Facet
         @compress : CompressReport? = nil,
         @prune : PruneReport? = nil,
         @lod : LodReport? = nil,
+        @nanite : Bool = false,
       )
       end
     end
@@ -228,6 +235,7 @@ module Facet
         anim : AnimReport?
 
       private def self.should_emit_lods?(input_path : String, options : OptimizeOptions) : Bool
+        return false if options.nanite?
         return false if Lod.lod_tier_file?(input_path)
         return true if options.emit_lods?
         if spec = options.lod_tiers
@@ -361,7 +369,8 @@ module Facet
           quantize: quant_rep,
           compress: comp_rep,
           prune: prune_rep,
-          lod: lod_rep
+          lod: lod_rep,
+          nanite: options.nanite?
         )
         if !will_emit_lods && (cdir = cache_dir) && (ck = cache_key)
           Cache.store_artifact(cdir, ck, output_path, rep.to_json)
@@ -402,7 +411,8 @@ module Facet
           normalize: geom_reps.normalize,
           quantize: quant_rep,
           compress: comp_rep,
-          prune: prune_rep
+          prune: prune_rep,
+          nanite: options.nanite?
         )
       end
 
@@ -469,13 +479,14 @@ module Facet
           reorder_rep = Reorder.apply(doc)
         end
 
-        if options.normalize? || options.normalize_ground? || !options.normalize_scale_to.nil?
+        if options.normalize? || options.normalize_ground? || !options.normalize_scale_to.nil? || !options.normalize_preset.nil?
           norm_rep = Normalize.apply(
             doc,
             NormalizeOptions.new(
               center: options.normalize_center?,
               ground: options.normalize_ground?,
-              scale_to: options.normalize_scale_to
+              scale_to: options.normalize_scale_to,
+              preset: options.normalize_preset
             )
           )
         end

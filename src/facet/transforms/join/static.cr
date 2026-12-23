@@ -44,7 +44,8 @@ module Facet
             manual_prot << idx
           end
           if name = node.name
-            if preserve_node_pats.any? { |pat| name == pat || Glob.match?(pat, name) } ||
+            if UE5.preserved_node_name?(name) ||
+               preserve_node_pats.any? { |pat| name == pat || Glob.match?(pat, name) } ||
                preserve_prefixes.any? { |prefix| name.starts_with?(prefix) } ||
                preserve_globs.any? { |pat| Glob.match?(pat, name) }
               mark_subtree(nodes, idx, prot)

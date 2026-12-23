@@ -14,6 +14,7 @@ module Facet
       getter? solve : Bool
       getter? khr_physics : Bool
       getter physics_mass : Float64?
+      getter convention : String
 
       def initialize(
         @mode : String = "convex",
@@ -27,6 +28,7 @@ module Facet
         @solve : Bool = false,
         @khr_physics : Bool = false,
         @physics_mass : Float64? = nil,
+        @convention : String = "gltf",
       )
       end
     end
@@ -43,6 +45,7 @@ module Facet
       getter bytes_before : Int64
       getter bytes_after : Int64
       getter? khr_physics : Bool
+      getter convention : String = "gltf"
 
       def initialize(
         @mode : String,
@@ -54,6 +57,7 @@ module Facet
         @bytes_before : Int64,
         @bytes_after : Int64,
         @khr_physics : Bool = false,
+        @convention : String = "gltf",
       )
       end
     end
@@ -95,7 +99,12 @@ module Facet
           end
         end
 
-        use_khr_physics = options.khr_physics? || mode == "sphere" || mode == "capsule"
+        convention = options.convention.strip.downcase
+        unless {"gltf", "ue5"}.includes?(convention)
+          raise ValidationError.new("Unsupported collider convention '#{options.convention}' (expected gltf or ue5)")
+        end
+        ue5_mode = convention == "ue5"
+        use_khr_physics = !ue5_mode && (options.khr_physics? || mode == "sphere" || mode == "capsule")
         implicit_mode = use_khr_physics && {"box", "sphere", "capsule"}.includes?(mode)
 
         root = doc.root
@@ -107,7 +116,11 @@ module Facet
           raise ValidationError.new("Document contains no geometry for collider generation")
         end
 
-        node_name = options.name || (mode == "convex" ? "Collider-convcolonly" : "Collider-colonly")
+        node_name = if ue5_mode
+                      options.name || UE5.unique_collision_name(root, mode)
+                    else
+                      options.name || (mode == "convex" ? "Collider-convcolonly" : "Collider-colonly")
+                    end
 
         if implicit_mode
           col_tris = 0_i64
@@ -117,6 +130,10 @@ module Facet
           col_verts, col_indices = case mode
                                    when "box"
                                      build_box_collider(world_aabb)
+                                   when "sphere"
+                                     build_sphere_collider(world_aabb, src_verts)
+                                   when "capsule"
+                                     build_capsule_collider(world_aabb)
                                    when "trimesh"
                                      build_trimesh_collider(src_verts, src_indices, options.ratio, options.error, world_aabb)
                                    when "voxel"
@@ -155,7 +172,8 @@ module Facet
           collider_vertices: col_v_cnt,
           bytes_before: bytes_before,
           bytes_after: bytes_after,
-          khr_physics: use_khr_physics
+          khr_physics: use_khr_physics,
+          convention: convention
         )
       end
 
@@ -166,9 +184,17 @@ module Facet
         indices = [] of UInt32
         aabb = Math::AABB.empty
 
+        collision_meshes = Set(Int32).new
+        nodes.each do |node|
+          if (mi = node.mesh) && UE5.collision_node_name?(node.name)
+            collision_meshes << mi
+          end
+        end
+
         mesh_mats = MeshAnalyzer.mesh_world_matrices(root, meshes.size)
 
         meshes.each_with_index do |mesh, m_idx|
+          next if collision_meshes.includes?(m_idx) || UE5.collision_node_name?(mesh.name)
           mats = nodes.empty? ? [Math::Mat4.identity] : (mesh_mats[m_idx]? || [] of Math::Mat4)
           mats.each do |wmat|
             mesh.primitives.each do |prim|
@@ -231,6 +257,117 @@ module Facet
           0_u32, 4_u32, 7_u32, 0_u32, 7_u32, 3_u32,
           1_u32, 2_u32, 6_u32, 1_u32, 6_u32, 5_u32,
         ]
+        {verts, idx}
+      end
+
+      private def self.build_sphere_collider(aabb : Math::AABB, src_verts : Array(Math::Vec3), stacks : Int32 = 8, slices : Int32 = 12) : {Array(Math::Vec3), Array(UInt32)}
+        center = aabb.center
+        max_r2 = 0.0
+        src_verts.each do |vert|
+          dx = vert.x - center.x
+          dy = vert.y - center.y
+          dz = vert.z - center.z
+          d2 = dx * dx + dy * dy + dz * dz
+          max_r2 = d2 if d2 > max_r2
+        end
+        radius = ::Math.max(::Math.sqrt(max_r2), 0.01)
+
+        verts = [Math::Vec3.new(center.x, center.y + radius, center.z)]
+        (1...stacks).each do |st|
+          phi = ::Math::PI * st.to_f64 / stacks.to_f64
+          y = center.y + radius * ::Math.cos(phi)
+          ring_r = radius * ::Math.sin(phi)
+          slices.times do |sl|
+            theta = (::Math::PI * 2.0) * sl.to_f64 / slices.to_f64
+            verts << Math::Vec3.new(center.x + ring_r * ::Math.cos(theta), y, center.z + ring_r * ::Math.sin(theta))
+          end
+        end
+        bottom_idx = verts.size.to_u32
+        verts << Math::Vec3.new(center.x, center.y - radius, center.z)
+
+        idx = [] of UInt32
+        slices.times do |sl|
+          nxt = (sl + 1) % slices
+          idx << 0_u32 << (1 + nxt).to_u32 << (1 + sl).to_u32
+        end
+        (0...(stacks - 2)).each do |st|
+          r0 = 1 + st * slices
+          r1 = r0 + slices
+          slices.times do |sl|
+            nxt = (sl + 1) % slices
+            a = (r0 + sl).to_u32
+            b = (r0 + nxt).to_u32
+            c = (r1 + sl).to_u32
+            d = (r1 + nxt).to_u32
+            idx << a << b << d << a << d << c
+          end
+        end
+        last_ring = 1 + (stacks - 2) * slices
+        slices.times do |sl|
+          nxt = (sl + 1) % slices
+          idx << (last_ring + sl).to_u32 << (last_ring + nxt).to_u32 << bottom_idx
+        end
+        {verts, idx}
+      end
+
+      private def self.build_capsule_collider(aabb : Math::AABB, hemi_stacks : Int32 = 4, slices : Int32 = 12) : {Array(Math::Vec3), Array(UInt32)}
+        center = aabb.center
+        sz = aabb.size
+        radius = ::Math.max(::Math.max(sz.x * 0.5, sz.z * 0.5), 0.01)
+        half_cyl = ::Math.max((sz.y - 2.0 * radius) * 0.5, 0.0)
+
+        verts = [Math::Vec3.new(center.x, center.y + half_cyl + radius, center.z)]
+        rings = 0
+
+        # Upper hemisphere
+        (1..hemi_stacks).each do |st|
+          phi = (::Math::PI * 0.5) * st.to_f64 / hemi_stacks.to_f64
+          y = center.y + half_cyl + radius * ::Math.cos(phi)
+          ring_r = radius * ::Math.sin(phi)
+          slices.times do |sl|
+            theta = (::Math::PI * 2.0) * sl.to_f64 / slices.to_f64
+            verts << Math::Vec3.new(center.x + ring_r * ::Math.cos(theta), y, center.z + ring_r * ::Math.sin(theta))
+          end
+          rings += 1
+        end
+
+        # Lower hemisphere
+        (0...hemi_stacks).each do |st|
+          phi = (::Math::PI * 0.5) + (::Math::PI * 0.5) * st.to_f64 / hemi_stacks.to_f64
+          y = center.y - half_cyl + radius * ::Math.cos(phi)
+          ring_r = radius * ::Math.sin(phi)
+          slices.times do |sl|
+            theta = (::Math::PI * 2.0) * sl.to_f64 / slices.to_f64
+            verts << Math::Vec3.new(center.x + ring_r * ::Math.cos(theta), y, center.z + ring_r * ::Math.sin(theta))
+          end
+          rings += 1
+        end
+
+        bottom_idx = verts.size.to_u32
+        verts << Math::Vec3.new(center.x, center.y - half_cyl - radius, center.z)
+
+        idx = [] of UInt32
+        slices.times do |sl|
+          nxt = (sl + 1) % slices
+          idx << 0_u32 << (1 + nxt).to_u32 << (1 + sl).to_u32
+        end
+        (0...(rings - 1)).each do |ri|
+          r0 = 1 + ri * slices
+          r1 = r0 + slices
+          slices.times do |sl|
+            nxt = (sl + 1) % slices
+            a = (r0 + sl).to_u32
+            b = (r0 + nxt).to_u32
+            c = (r1 + sl).to_u32
+            d = (r1 + nxt).to_u32
+            idx << a << b << d << a << d << c
+          end
+        end
+        last_ring = 1 + (rings - 1) * slices
+        slices.times do |sl|
+          nxt = (sl + 1) % slices
+          idx << (last_ring + sl).to_u32 << (last_ring + nxt).to_u32 << bottom_idx
+        end
         {verts, idx}
       end
 

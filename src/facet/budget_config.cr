@@ -54,6 +54,15 @@ module Facet
       property max_y_max : Float64?
       property forbid_untextured_materials : Bool?
       property allow_untextured_materials : Array(String)?
+      property check_watertight : Bool?
+      property check_sliver_tris : Bool?
+      property sliver_aspect_ratio : Float64?
+      property max_material_slots : Int32?
+      property max_bone_influences : Int32?
+      property require_single_root_bone : Bool?
+      property check_uv1_non_overlap : Bool?
+      property max_uv1_overlap : Float64?
+      property require_tangents : Bool?
 
       def initialize(
         @match : String? = nil,
@@ -105,6 +114,15 @@ module Facet
         @max_y_max : Float64? = nil,
         @forbid_untextured_materials : Bool? = nil,
         @allow_untextured_materials : Array(String)? = nil,
+        @check_watertight : Bool? = nil,
+        @check_sliver_tris : Bool? = nil,
+        @sliver_aspect_ratio : Float64? = nil,
+        @max_material_slots : Int32? = nil,
+        @max_bone_influences : Int32? = nil,
+        @require_single_root_bone : Bool? = nil,
+        @check_uv1_non_overlap : Bool? = nil,
+        @max_uv1_overlap : Float64? = nil,
+        @require_tangents : Bool? = nil,
       )
       end
     end
@@ -219,6 +237,15 @@ module Facet
       max_y_max = cli_set.includes?("max_y_max") ? cli_overrides.max_y_max : merged.max_y_max
       forbid_untex = cli_set.includes?("forbid_untextured_materials") ? cli_overrides.forbid_untextured_materials? : (merged.forbid_untextured_materials == true)
       allow_untex = cli_set.includes?("allow_untextured_materials") ? cli_overrides.allow_untextured_materials : (merged.allow_untextured_materials || [] of String)
+      chk_wt = cli_set.includes?("check_watertight") ? cli_overrides.check_watertight? : (merged.check_watertight == true)
+      chk_sliv = cli_set.includes?("check_sliver_tris") ? cli_overrides.check_sliver_tris? : (merged.check_sliver_tris == true)
+      sliv_ar = cli_set.includes?("sliver_aspect_ratio") ? cli_overrides.sliver_aspect_ratio : (merged.sliver_aspect_ratio || cli_overrides.sliver_aspect_ratio)
+      max_slots = cli_set.includes?("max_material_slots") ? cli_overrides.max_material_slots : merged.max_material_slots
+      max_inf = cli_set.includes?("max_bone_influences") ? cli_overrides.max_bone_influences : merged.max_bone_influences
+      req_single_root = cli_set.includes?("require_single_root_bone") ? cli_overrides.require_single_root_bone? : (merged.require_single_root_bone == true)
+      chk_uv1 = cli_set.includes?("check_uv1_non_overlap") ? cli_overrides.check_uv1_non_overlap? : (merged.check_uv1_non_overlap == true)
+      max_uv1 = cli_set.includes?("max_uv1_overlap") ? cli_overrides.max_uv1_overlap : (merged.max_uv1_overlap || cli_overrides.max_uv1_overlap)
+      req_tan = cli_set.includes?("require_tangents") ? cli_overrides.require_tangents? : (merged.require_tangents == true)
 
       forbid_mat_re.each do |pat|
         next if pat.empty?
@@ -282,7 +309,16 @@ module Facet
         max_y_min: max_y_min,
         max_y_max: max_y_max,
         forbid_untextured_materials: forbid_untex,
-        allow_untextured_materials: allow_untex
+        allow_untextured_materials: allow_untex,
+        check_watertight: chk_wt,
+        check_sliver_tris: chk_sliv,
+        sliver_aspect_ratio: sliv_ar,
+        max_material_slots: max_slots,
+        max_bone_influences: max_inf,
+        require_single_root_bone: req_single_root,
+        check_uv1_non_overlap: chk_uv1,
+        max_uv1_overlap: max_uv1,
+        require_tangents: req_tan
       )
     end
 
@@ -339,6 +375,15 @@ module Facet
       dst.max_y_max = src.max_y_max unless src.max_y_max.nil?
       dst.forbid_untextured_materials = src.forbid_untextured_materials unless src.forbid_untextured_materials.nil?
       dst.allow_untextured_materials = src.allow_untextured_materials unless src.allow_untextured_materials.nil?
+      dst.check_watertight = src.check_watertight unless src.check_watertight.nil?
+      dst.check_sliver_tris = src.check_sliver_tris unless src.check_sliver_tris.nil?
+      dst.sliver_aspect_ratio = src.sliver_aspect_ratio unless src.sliver_aspect_ratio.nil?
+      dst.max_material_slots = src.max_material_slots unless src.max_material_slots.nil?
+      dst.max_bone_influences = src.max_bone_influences unless src.max_bone_influences.nil?
+      dst.require_single_root_bone = src.require_single_root_bone unless src.require_single_root_bone.nil?
+      dst.check_uv1_non_overlap = src.check_uv1_non_overlap unless src.check_uv1_non_overlap.nil?
+      dst.max_uv1_overlap = src.max_uv1_overlap unless src.max_uv1_overlap.nil?
+      dst.require_tangents = src.require_tangents unless src.require_tangents.nil?
     end
 
     private def self.parse_node_prefixes_opt(val : Hash(String, Int32) | Array(String)?) : Hash(String, Int32)

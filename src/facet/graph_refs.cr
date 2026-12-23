@@ -45,11 +45,10 @@ module Facet
                      end
 
         p_nodes = preserve_nodes.reject(&.empty?)
-        unless p_nodes.empty?
-          nodes.each_with_index do |node, idx|
-            if name_matches_any?(node.name, p_nodes)
-              seed_nodes << idx
-            end
+        nodes.each_with_index do |node, idx|
+          if UE5.preserved_node_name?(node.name) ||
+             (!p_nodes.empty? && name_matches_any?(node.name, p_nodes))
+            seed_nodes << idx
           end
         end
 

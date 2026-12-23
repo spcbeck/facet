@@ -52,6 +52,15 @@ module Facet
       getter max_y_max : Float64?
       getter? forbid_untextured_materials : Bool
       getter allow_untextured_materials : Array(String)
+      getter? check_watertight : Bool
+      getter? check_sliver_tris : Bool
+      getter sliver_aspect_ratio : Float64
+      getter max_material_slots : Int32?
+      getter max_bone_influences : Int32?
+      getter? require_single_root_bone : Bool
+      getter? check_uv1_non_overlap : Bool
+      getter max_uv1_overlap : Float64
+      getter? require_tangents : Bool
 
       def initialize(
         @max_triangles : Int64? = nil,
@@ -101,6 +110,15 @@ module Facet
         @max_y_max : Float64? = nil,
         @forbid_untextured_materials : Bool = false,
         @allow_untextured_materials : Array(String) = [] of String,
+        @check_watertight : Bool = false,
+        @check_sliver_tris : Bool = false,
+        @sliver_aspect_ratio : Float64 = 100.0,
+        @max_material_slots : Int32? = nil,
+        @max_bone_influences : Int32? = nil,
+        @require_single_root_bone : Bool = false,
+        @check_uv1_non_overlap : Bool = false,
+        @max_uv1_overlap : Float64 = 0.0,
+        @require_tangents : Bool = false,
       )
       end
 
@@ -339,6 +357,40 @@ module Facet
       end
 
       raise ArgumentError.new("Invalid byte size value: #{str}")
+    end
+
+    def self.validate_tangent_attributes(doc : Document, issues : Array(Issue), require_presence : Bool = true) : Nil
+      root = doc.root
+      views = root.buffer_views || [] of Schema::BufferView
+      accessors = root.accessors || [] of Schema::Accessor
+
+      if require_presence
+        collision_meshes = Set(Int32).new
+        (root.nodes || [] of Schema::Node).each do |node|
+          if (mi = node.mesh) && UE5.collision_node_name?(node.name)
+            collision_meshes << mi
+          end
+        end
+
+        (root.meshes || [] of Schema::Mesh).each_with_index do |mesh, m_idx|
+          next if collision_meshes.includes?(m_idx) || UE5.collision_node_name?(mesh.name)
+          mesh.primitives.each_with_index do |prim, p_idx|
+            next unless prim.mode.nil? || prim.mode == 4
+            next if Schema::Extensions.draco_primitive?(prim)
+            next if Schema::Extensions.gaussian_splat_primitive?(prim)
+            if prim.attributes.has_key?("NORMAL") && prim.attributes.has_key?("TEXCOORD_0") && !prim.attributes.has_key?("TANGENT")
+              issues << Issue.new(
+                "error",
+                "ASSERT_REQUIRE_TANGENTS",
+                "meshes[#{m_idx}].primitives[#{p_idx}].attributes",
+                "Primitive is missing MikkTSpace-compatible VEC4 TANGENT attribute"
+              )
+            end
+          end
+        end
+      end
+
+      validate_deep_tangents(doc, root, views, accessors, issues)
     end
 
     private def self.compute_report_if_needed(doc : Document, config : CheckConfig) : Inspector::Report?
